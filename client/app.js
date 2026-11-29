@@ -666,6 +666,51 @@ function downloadTxAccsCsv(){
   downloadCsv('tax-accounts-'+(txAccTo.value||today)+'.csv',rows);
 }
 
+// ── CUSTOMER / SUPPLIER STATEMENT OF ACCOUNT ────────────────────────────────
+// Customer: positive balance = they owe us. Supplier: positive balance = we owe them.
+const mPStmt=ref(false);
+const pst=ref({kind:'customer',id:'',name:'',from:'',to:'',allTime:false,data:null,loading:false});
+function pstBalLabel(b,kind){if(Math.abs(b||0)<0.005)return 'Settled';return kind==='supplier'?(b>0?'You owe':'They owe you'):(b>0?'Balance due':'In credit');}
+function openPartyStmt(kind,party){
+  pst.value={kind,id:party._id,name:party.name,from:ymd(new Date(d.getFullYear(),d.getMonth(),1)),to:today,allTime:false,data:null,loading:false};
+  mPStmt.value=true;loadPartyStmt();
+}
+async function loadPartyStmt(){
+  const p=pst.value;p.loading=true;
+  try{
+    const q=p.allTime?'':'?from='+(p.from||'')+'&to='+(p.to||'');
+    p.data=await api('GET','/'+(p.kind==='supplier'?'suppliers':'customers')+'/'+p.id+'/statement'+q);
+  }catch(e){alert(e.message);}
+  p.loading=false;
+}
+const pstPeriod=()=>{const p=pst.value;return p.allTime?'All time':fd(p.from)+' – '+fd(p.to);};
+const pstWarn=s=>'Totals may not match records — check payments. (Statement shows '+f(s.allTimeBalance)+'; open '+(pst.value.kind==='supplier'?'purchases':'invoices')+' total '+f(s.systemBalance)+'.)';
+function printPartyStmt(){
+  const p=pst.value;const s=p.data;if(!s)return;
+  const td=PR_TD;const tdr=PR_TDR;const party=s.party||{};
+  let html=printHeader('Statement of Account',pstPeriod())+
+    '<div style="margin-bottom:12px;font-size:13px"><div style="font-weight:700">'+tbEsc(party.name)+'</div>'+
+    (party.address?'<div style="white-space:pre-line;color:#444">'+tbEsc(party.address)+'</div>':'')+
+    ([party.phone,party.email].filter(Boolean).length?'<div style="color:#444">'+[party.phone,party.email].filter(Boolean).map(tbEsc).join(' · ')+'</div>':'')+
+    (party.tin?'<div style="color:#444">TIN: '+tbEsc(party.tin)+'</div>':'')+'</div>'+
+    (s.matches?'':'<div style="border:1px solid #b42318;color:#b42318;padding:6px 10px;margin-bottom:10px;font-size:12px">'+tbEsc(pstWarn(s))+'</div>')+
+    '<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Date','Ref','Description',['Debit',1],['Credit',1],['Balance',1]])+'<tbody>'+
+    '<tr><td style="'+td+'"></td><td style="'+td+'"></td><td style="'+td+';font-weight:600">Opening balance</td><td style="'+td+'"></td><td style="'+td+'"></td><td style="'+tdr+';font-weight:600">'+f(s.opening)+'</td></tr>'+
+    s.rows.map(r=>'<tr><td style="'+td+';white-space:nowrap">'+tbEsc(fd(r.date))+'</td><td style="'+td+'">'+tbEsc(r.ref)+'</td><td style="'+td+'">'+tbEsc(r.description)+'</td><td style="'+tdr+'">'+(r.debit?f(r.debit):'')+'</td><td style="'+tdr+'">'+(r.credit?f(r.credit):'')+'</td><td style="'+tdr+'">'+f(r.balance)+'</td></tr>').join('')+
+    '</tbody><tfoot><tr style="font-weight:700"><td colspan="3" style="'+td+'">Totals · closing balance</td><td style="'+tdr+'">'+f(s.totals.debit)+'</td><td style="'+tdr+'">'+f(s.totals.credit)+'</td><td style="'+tdr+'">'+f(s.closing)+'</td></tr></tfoot></table>'+
+    '<div style="margin-top:12px;font-size:15px;font-weight:700;color:#204d4a">'+(p.kind==='supplier'?(s.closing>=0?'Amount we owe':'Amount owed to us'):(s.closing>=0?'Balance due':'In credit'))+': '+f(Math.abs(s.closing))+'</div>';
+  if(s.ageing&&s.ageing.current+s.ageing.d30+s.ageing.d60+s.ageing.d90>0.004)
+    html+='<div style="margin-top:6px;font-size:12px;color:#444">Outstanding today — Current: '+f(s.ageing.current)+' · 30+ days: '+f(s.ageing.d30)+' · 60+ days: '+f(s.ageing.d60)+' · 90+ days: '+f(s.ageing.d90)+'</div>';
+  openPrintWindow('Statement — '+(party.name||''),html);
+}
+function downloadPartyStmtCsv(){
+  const p=pst.value;const s=p.data;if(!s)return;
+  const rows=[['Date','Type','Ref','Description','Debit','Credit','Balance'],['','','','Opening balance','','',s.opening]];
+  for(const r of s.rows)rows.push([ymd(new Date(r.date)),r.type,r.ref,r.description,r.debit,r.credit,r.balance]);
+  rows.push(['','','','Totals · closing balance',s.totals.debit,s.totals.credit,s.closing]);
+  downloadCsv('statement-'+String(s.party?.name||'party').replace(/[^\w-]+/g,'-')+'-'+(p.allTime?'all':p.from+'-to-'+p.to)+'.csv',rows);
+}
+
 // ── INVENTORY STOCK SHEET (print / CSV) ──────────────────────────────────────
 const mStockSheet=ref(false);
 const ssOpt=ref({category:'',brand:'',trackedOnly:true,inactive:false,sort:'cat',counted:true,notes:false,showCost:false});
@@ -1952,7 +1997,7 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,

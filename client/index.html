@@ -569,7 +569,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td style="font-weight:600;color:var(--txt)">{{c.name}}</td><td class="mn">{{c.phone||'—'}}</td>
           <td class="mn cm" style="font-size:11px">{{c.tin||'—'}}</td>
           <td class="mn" style="text-align:right" :class="c.balance>0?'cr':'cg'">{{f(c.balance)}}</td>
-          <td><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button></td>
+          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button><button class="btn btn-b btn-sm" @click="openPartyStmt('customer',c)">Statement</button></div></td>
         </tr>
         <tr v-if="!custs.length"><td colspan="5" class="emp"><div class="eic">👥</div><div>No customers</div></td></tr>
       </tbody>
@@ -587,7 +587,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <tr v-for="s in supps" :key="s._id">
           <td style="font-weight:600;color:var(--txt)">{{s.name}}</td><td class="mn">{{s.phone||'—'}}</td>
           <td class="mn" style="text-align:right" :class="s.balance>0?'cr':'cg'">{{f(s.balance)}}</td>
-          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openSupp(s)">Edit</button><button class="btn btn-b btn-sm" @click="viewSuppHist(s)">History</button></div></td>
+          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openSupp(s)">Edit</button><button class="btn btn-b btn-sm" @click="viewSuppHist(s)">History</button><button class="btn btn-b btn-sm" @click="openPartyStmt('supplier',s)">Statement</button></div></td>
         </tr>
         <tr v-if="!supps.length"><td colspan="4" class="emp"><div class="eic">🏭</div><div>No suppliers</div></td></tr>
       </tbody>
@@ -1970,6 +1970,41 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       </div>
     </div>
     <div class="mf"><button class="btn btn-o" @click="mProd=false">Cancel</button><button class="btn btn-p" @click="saveProd" :disabled="saving">{{saving?'Saving...':'Save Product'}}</button></div>
+  </div>
+</div>
+
+<!-- CUSTOMER / SUPPLIER STATEMENT -->
+<div class="mo" v-if="mPStmt" @click.self="mPStmt=false">
+  <div class="md md-lg"><div class="mh"><h3>Statement — {{pst.name}}</h3><button class="xbtn" @click="mPStmt=false">×</button></div>
+    <div class="mb">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <input v-model="pst.from" type="date" class="fc" style="width:145px" :disabled="pst.allTime" @change="loadPartyStmt"/>
+        <span style="color:var(--tx3)">to</span>
+        <input v-model="pst.to" type="date" class="fc" style="width:145px" :disabled="pst.allTime" @change="loadPartyStmt"/>
+        <label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="pst.allTime" @change="loadPartyStmt"/> All time</label>
+        <span v-if="pst.loading" style="font-size:12px;color:var(--tx3)">Loading…</span>
+      </div>
+      <template v-if="pst.data">
+        <div v-if="!pst.data.matches" class="al al-w" style="margin-bottom:10px;font-size:12px">{{pstWarn(pst.data)}}</div>
+        <div class="tw" style="overflow-x:auto"><table>
+          <thead><tr><th>Date</th><th>Ref</th><th>Description</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th></tr></thead>
+          <tbody>
+            <tr><td></td><td></td><td style="font-weight:600">Opening balance</td><td></td><td></td><td class="mn fw" style="text-align:right">{{f(pst.data.opening)}}</td></tr>
+            <tr v-for="(r,ri) in pst.data.rows" :key="ri">
+              <td class="mn cm" style="white-space:nowrap">{{fd(r.date)}}</td><td class="mn" style="font-size:11px">{{r.ref}}</td>
+              <td style="font-size:12px">{{r.description}}</td>
+              <td class="mn" style="text-align:right">{{r.debit?f(r.debit):''}}</td><td class="mn" style="text-align:right">{{r.credit?f(r.credit):''}}</td>
+              <td class="mn" style="text-align:right">{{f(r.balance)}}</td>
+            </tr>
+            <tr v-if="!pst.data.rows.length"><td colspan="6" class="cm" style="text-align:center;padding:12px">No entries in this period</td></tr>
+          </tbody>
+          <tfoot><tr style="font-weight:700"><td colspan="3">Totals · closing balance</td><td class="mn" style="text-align:right">{{f(pst.data.totals.debit)}}</td><td class="mn" style="text-align:right">{{f(pst.data.totals.credit)}}</td><td class="mn" style="text-align:right">{{f(pst.data.closing)}}</td></tr></tfoot>
+        </table></div>
+        <div style="margin-top:10px;font-weight:700" :class="pst.data.closing>0.004?'cr':'cg'">{{pstBalLabel(pst.data.closing,pst.kind)}}<span v-if="Math.abs(pst.data.closing)>0.004"> {{f(Math.abs(pst.data.closing))}}</span></div>
+        <div v-if="pst.data.ageing&&(pst.data.ageing.current+pst.data.ageing.d30+pst.data.ageing.d60+pst.data.ageing.d90)>0.004" style="margin-top:4px;font-size:12px;color:var(--tx2)">Outstanding today — Current {{f(pst.data.ageing.current)}} · 30+ {{f(pst.data.ageing.d30)}} · 60+ {{f(pst.data.ageing.d60)}} · 90+ {{f(pst.data.ageing.d90)}}</div>
+      </template>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="downloadPartyStmtCsv" :disabled="!pst.data">Download CSV</button><button class="btn btn-p" @click="printPartyStmt" :disabled="!pst.data">Print / Save PDF</button><button class="btn btn-o" @click="mPStmt=false">Close</button></div>
   </div>
 </div>
 

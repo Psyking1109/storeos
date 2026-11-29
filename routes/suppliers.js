@@ -2,6 +2,7 @@ const router = require('express').Router();
 const mongoose = require('mongoose');
 const Supplier = require('../models/Supplier');
 const Purchase = require('../models/Purchase');
+const { supplierStatement } = require('../utils/statement');
 
 router.get('/', async (req, res) => {
   try {
@@ -9,6 +10,16 @@ router.get('/', async (req, res) => {
     let q = { active: true };
     if (search) q.name = { $regex: search, $options: 'i' };
     res.json(await Supplier.find(q).sort({ name: 1 }));
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET statement of account: ?from=YYYY-MM-DD&to=YYYY-MM-DD (either may be left out for all time)
+router.get('/:id/statement', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const supplier = await Supplier.findById(req.params.id);
+    if (!supplier) return res.status(404).json({ error: 'Not found' });
+    res.json(await supplierStatement(supplier, req.query));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

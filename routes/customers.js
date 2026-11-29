@@ -2,6 +2,8 @@ const router = require('express').Router();
 const mongoose = require('mongoose');
 const Customer = require('../models/Customer');
 const Invoice = require('../models/Invoice');
+const { requirePermission } = require('../middleware/auth');
+const { customerStatement } = require('../utils/statement');
 
 router.get('/', async (req, res) => {
   try {
@@ -10,6 +12,16 @@ router.get('/', async (req, res) => {
     if (search) query.name = { $regex: search, $options: 'i' };
     const customers = await Customer.find(query).sort({ name: 1 });
     res.json(customers);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// GET statement of account: ?from=YYYY-MM-DD&to=YYYY-MM-DD (either may be left out for all time)
+router.get('/:id/statement', requirePermission('customers'), async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const customer = await Customer.findById(req.params.id);
+    if (!customer) return res.status(404).json({ error: 'Not found' });
+    res.json(await customerStatement(customer, req.query));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
