@@ -130,7 +130,7 @@ router.post('/transactions', async (req, res) => {
       if (cashAcc) {
         await CashAccount.findByIdAndUpdate(cashAcc._id, { $inc: { currentBalance: -amount } });
         await CashEntry.create({ date: base.date, type: 'out', category: 'Bank Deposit', description: `Cash deposited to ${acc.name}`,
-          reference: data.reference || tx._id.toString(), amount, paymentMode: 'cash', cashAccount: cashAcc._id, cashAccountName: cashAcc.name });
+          reference: data.reference || tx._id.toString(), amount, paymentMode: 'cash', cashAccount: cashAcc._id, cashAccountName: cashAcc.name, notes: `banktx:${tx._id}` });
       }
       await Ledger.insertMany([
         { ...base, account: acc.name, accountType: 'bank', debit: amount, credit: 0 },
@@ -141,7 +141,7 @@ router.post('/transactions', async (req, res) => {
       if (cashAcc) {
         await CashAccount.findByIdAndUpdate(cashAcc._id, { $inc: { currentBalance: amount } });
         await CashEntry.create({ date: base.date, type: 'in', category: 'Bank Withdrawal', description: `Cash withdrawn from ${acc.name}`,
-          reference: data.reference || tx._id.toString(), amount, paymentMode: 'bank', cashAccount: cashAcc._id, cashAccountName: cashAcc.name });
+          reference: data.reference || tx._id.toString(), amount, paymentMode: 'bank', cashAccount: cashAcc._id, cashAccountName: cashAcc.name, notes: `banktx:${tx._id}` });
       }
       await Ledger.insertMany([
         { ...base, ...other, debit: amount, credit: 0 },
@@ -170,6 +170,10 @@ router.delete('/transactions/:id', async (req, res) => {
     if (tx.cashAccount) {
       if (tx.type === 'deposit')    await CashAccount.findByIdAndUpdate(tx.cashAccount, { $inc: { currentBalance:  tx.amount } });
       if (tx.type === 'withdrawal') await CashAccount.findByIdAndUpdate(tx.cashAccount, { $inc: { currentBalance: -tx.amount } });
+      // ...and its line in the till's cash book (older ones aren't tagged: match them by their details)
+      const tagged = await CashEntry.findOneAndDelete({ notes: `banktx:${tx._id}` });
+      if (!tagged) await CashEntry.findOneAndDelete({ cashAccount: tx.cashAccount, amount: tx.amount, date: tx.date,
+        category: tx.type === 'deposit' ? 'Bank Deposit' : 'Bank Withdrawal', reference: tx.reference || tx._id.toString() });
     }
     // Reverse balance
     if (tx.type === 'deposit')    await BankAccount.findByIdAndUpdate(tx.account, { $inc: { currentBalance: -tx.amount } });

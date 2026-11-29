@@ -46,7 +46,7 @@ async function payPurchase(po, p) {
     if (!acc) throw new Error('Cash account not found');
     stage.cashAccount = acc._id; account = acc.name;
     await CashEntry.create({ date, type: 'out', category: 'Purchase Payment', description: `Payment for ${po.purchaseNo} - ${po.supplierName || ''}`,
-      reference: po.purchaseNo, amount, paymentMode: 'cash', cashAccount: stage.cashAccount, cashAccountName: stage.cashAccount ? account : '' });
+      reference: po.purchaseNo, amount, paymentMode: 'cash', cashAccount: stage.cashAccount, cashAccountName: stage.cashAccount ? account : '', notes: `stage:${stage._id}` });
   }
   po.paymentStages.push(stage);
   await po.save();
@@ -384,6 +384,10 @@ router.delete('/:id/payment-stage/:stageId', async (req, res) => {
     // Reverse cash/bank deduction
     if (stage.paymentMode === 'cash' && stage.cashAccount) {
       await CashAccount.findByIdAndUpdate(stage.cashAccount, { $inc: { currentBalance: stage.amount } });
+      // ...and its line in the till's cash book (older ones aren't tagged: match them by their details)
+      const tagged = await CashEntry.findOneAndDelete({ notes: `stage:${stage._id}` });
+      if (!tagged) await CashEntry.findOneAndDelete({ cashAccount: stage.cashAccount, amount: stage.amount, date: stage.date,
+        category: 'Purchase Payment', reference: po.purchaseNo });
     } else if (stage.paymentMode === 'bank' && stage.bankAccount) {
       await BankAccount.findByIdAndUpdate(stage.bankAccount, { $inc: { currentBalance: stage.amount } });
     }

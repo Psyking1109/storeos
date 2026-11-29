@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-// Transfers between cash accounts (not ledgered) or cash-to-bank (ledgered)
+// Transfers between tills / bank accounts (all posted to the ledger; older till-to-till ones were not)
 const cashTransferSchema = new mongoose.Schema({
   date:          { type: Date, required: true, default: Date.now },
   fromType:      { type: String, enum: ['cash','bank'], required: true },

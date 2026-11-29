@@ -12,6 +12,18 @@ const Invoice      = require('../models/Invoice');
 const Purchase     = require('../models/Purchase');
 const { deleteJournal, updateJournal } = require('../utils/journal');
 
+// Opening balance in the books: Dr the till / Cr Opening Balance Equity (same as bank accounts)
+async function postCashOpening(acc) {
+  const ob = Number(acc.openingBalance) || 0;
+  if (!ob) return;
+  const base = { date: acc.createdAt || new Date(), description: `Opening balance — ${acc.name}`, reference: '',
+    sourceType: 'cash', sourceId: acc._id, narration: 'opening' };
+  await Ledger.insertMany([
+    { ...base, account: acc.name, accountType: 'cash', debit: ob > 0 ? ob : 0, credit: ob < 0 ? -ob : 0 },
+    { ...base, account: 'Opening Balance Equity', accountType: 'equity', debit: ob < 0 ? -ob : 0, credit: ob > 0 ? ob : 0 },
+  ]);
+}
+
 // GET all cash accounts
 router.get('/', requireAuth, async (req, res) => {
   try { res.json(await CashAccount.find({ active: true }).sort({ sortOrder: 1, name: 1 })); }
@@ -24,14 +36,34 @@ router.post('/', requireAuth, manage, async (req, res) => {
     const acc = new CashAccount(req.body);
     acc.currentBalance = acc.openingBalance || 0;
     await acc.save();
+    await postCashOpening(acc);
     res.status(201).json(acc);
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 // PUT update
 router.put('/:id', requireAuth, manage, async (req, res) => {
-  try { res.json(await CashAccount.findByIdAndUpdate(req.params.id, req.body, { new: true })); }
-  catch (err) { res.status(400).json({ error: err.message }); }
+  try {
+    const acc = await CashAccount.findById(req.params.id);
+    if (!acc) return res.status(404).json({ error: 'Not found' });
+    const body = { ...req.body };
+    delete body.currentBalance; delete body._id; // the balance moves only through transactions
+    const oldName = acc.name, oldOpening = Number(acc.openingBalance) || 0;
+    Object.assign(acc, body);
+    const newOpening = Number(acc.openingBalance) || 0;
+    acc.currentBalance += newOpening - oldOpening;
+    await acc.save();
+    // The ledger identifies tills by name: keep their history attached
+    if (acc.name !== oldName) {
+      await Ledger.updateMany({ account: oldName, accountType: 'cash' }, { $set: { account: acc.name } });
+      await Ledger.updateMany({ account: 'Cash - ' + oldName }, { $set: { account: 'Cash - ' + acc.name } });
+    }
+    if (newOpening !== oldOpening) {
+      await Ledger.deleteMany({ sourceType: 'cash', sourceId: acc._id, narration: 'opening' });
+      await postCashOpening(acc);
+    }
+    res.json(acc);
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 // DELETE (soft)
@@ -40,8 +72,7 @@ router.delete('/:id', requireAuth, manage, async (req, res) => {
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// POST transfer between accounts
-// cash->cash: just update balances, no ledger
+// POST transfer between accounts (every till and bank is its own ledger account, so every transfer is posted)
 // cash->bank or bank->cash: update balances + create ledger entries
 router.post('/transfer', requireAuth, manage, async (req, res) => {
   try {
@@ -79,22 +110,17 @@ router.post('/transfer', requireAuth, manage, async (req, res) => {
       toName = acc.name;
     }
 
-    const isCrossBoundary = fromType !== toType;
     const transfer = await CashTransfer.create({
       date, fromType, fromAccount: fromId, fromAccountName: fromName,
       toType, toAccount: toId, toAccountName: toName,
       amount, description: description || `Transfer: ${fromName} → ${toName}`,
-      reference, ledgered: isCrossBoundary
+      reference, ledgered: true
     });
-
-    // Only ledger cross-boundary transfers (cash<->bank)
-    if (isCrossBoundary) {
-      const desc = description || `Transfer ${fromName} → ${toName}`;
-      await Ledger.insertMany([
-        { date, account: toName,   accountType: toType,   debit: amount, credit: 0, description: desc, reference, sourceType: 'transfer', sourceId: transfer._id },
-        { date, account: fromName, accountType: fromType, debit: 0, credit: amount, description: desc, reference, sourceType: 'transfer', sourceId: transfer._id }
-      ]);
-    }
+    const desc = description || `Transfer ${fromName} → ${toName}`;
+    await Ledger.insertMany([
+      { date, account: toName,   accountType: toType,   debit: amount, credit: 0, description: desc, reference, sourceType: 'transfer', sourceId: transfer._id },
+      { date, account: fromName, accountType: fromType, debit: 0, credit: amount, description: desc, reference, sourceType: 'transfer', sourceId: transfer._id }
+    ]);
 
     res.status(201).json(transfer);
   } catch (err) { res.status(400).json({ error: err.message }); }
@@ -221,12 +247,15 @@ router.get('/:id/ledger', requireAuth, manage, async (req, res) => {
 
     const rows = [];
 
-    // Invoice payments received into this account
-    const invQ = { cashAccount: req.params.id, paid: { $gt: 0 } };
-    if (Object.keys(dateFilter).length) invQ.date = dateFilter;
-    const invs = await Invoice.find(invQ).select('invoiceNo customerName paid date');
-    for (const inv of invs) {
-      rows.push({ date: inv.date, description: 'Invoice ' + inv.invoiceNo + ' — ' + (inv.customerName || ''), reference: inv.invoiceNo, type: 'credit', amount: inv.paid, source: 'invoice', sourceId: inv._id, editable: false });
+    // Invoice payments received into this till: each payment's own ledger row (its date and amount).
+    // Older payments were posted to a generic "Cash" account; those count here when the invoice names this till.
+    const legacyInvIds = (await Invoice.find({ cashAccount: req.params.id }).select('_id').lean()).map(i => i._id);
+    const payRows = await Ledger.find({ sourceType: 'invoice', accountType: 'cash',
+      $or: [{ account: acc.name }, { account: 'Cash', sourceId: { $in: legacyInvIds } }],
+      ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}) }).lean();
+    for (const r of payRows) {
+      if (r.debit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'credit', amount: r.debit, source: 'invoice', sourceId: r.sourceId, editable: false });
+      else if (r.credit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'debit', amount: r.credit, source: 'invoice', sourceId: r.sourceId, editable: false });
     }
 
     // Expenses paid FROM this account

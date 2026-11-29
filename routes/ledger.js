@@ -122,7 +122,8 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
 
     // Opening = today's balance minus every cash movement from this day onward (works for past dates)
     const fromDay = await Ledger.aggregate([
-      { $match: { accountType: 'cash', account: { $in: cashNames }, date: { $gte: dayStart } } },
+      // (opening-balance rows are already part of the till's balance, not a movement on their date)
+      { $match: { accountType: 'cash', account: { $in: cashNames }, date: { $gte: dayStart }, narration: { $ne: 'opening' } } },
       { $group: { _id: { account: '$account', later: { $gt: ['$date', dayEnd] } }, net: { $sum: { $subtract: ['$debit', '$credit'] } } } },
     ]);
     const netOf = (name, later) => fromDay.filter(r => r._id.account === name && r._id.later === later).reduce((s, r) => s + r.net, 0);
@@ -151,13 +152,21 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     if (totalSales > 0)
       credit({ type: 'sales', label: `Total Sales (${todayInvoices.length} invoices)`, credit: totalSales, items: todayInvoices.map(invItem) });
 
-    const creditInvoices = todayInvoices.filter(i => (i.balance || 0) > 0.009);
-    const creditSales = creditInvoices.reduce((s, i) => s + i.balance, 0);
-    if (creditSales > 0)
-      debit({ type: 'receivable', label: `Credit Sales — Not Yet Received (${creditInvoices.length})`, debit: creditSales, items: creditInvoices.map(invItem) });
-
     // Receipts posted today on invoices, by where the money went
     const receipts = await Ledger.find({ sourceType: 'invoice', date: df, debit: { $gt: 0 }, accountType: { $in: ['bank', 'cheque', 'cash'] } }).lean();
+
+    // Unpaid at the end of THIS day (not today's balance: a later payment must not change a past day's report)
+    const paidOnDay = {};
+    for (const r of receipts) paidOnDay[String(r.sourceId)] = (paidOnDay[String(r.sourceId)] || 0) + r.debit;
+    const creditedOnDay = {};
+    for (const cn of await Invoice.find({ type: 'credit_note', date: df, creditNoteFor: { $in: todayIds } }).select('creditNoteFor total').lean())
+      creditedOnDay[String(cn.creditNoteFor)] = (creditedOnDay[String(cn.creditNoteFor)] || 0) + (cn.total || 0);
+    const unpaidOnDay = i => Math.max(0, i.total - (paidOnDay[String(i._id)] || 0) - (creditedOnDay[String(i._id)] || 0));
+    const creditInvoices = todayInvoices.filter(i => unpaidOnDay(i) > 0.009);
+    const creditSales = creditInvoices.reduce((s, i) => s + unpaidOnDay(i), 0);
+    if (creditSales > 0)
+      debit({ type: 'receivable', label: `Credit Sales — Not Yet Received (${creditInvoices.length})`, debit: creditSales,
+        items: creditInvoices.map(i => ({ ...invItem(i), balance: unpaidOnDay(i) })) });
     const invNo = Object.fromEntries(todayInvoices.map(i => [String(i._id), i]));
     const isToday = r => !!invNo[String(r.sourceId)];
     const recItem = r => ({ ref: r.reference || '—', name: invNo[String(r.sourceId)]?.customerName || r.description, amount: r.debit });
