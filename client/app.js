@@ -146,57 +146,30 @@ function openJournalEntry(account){
   mErr.value='';
   mJournalEntry.value=true;
 }
+// Where the money moved, as one side of a journal (see utils/journal.js on the server)
+function journalMoneySide(e){
+  if(e.paymentMethod==='cash')return e.cashAccount?{cashAccount:e.cashAccount}:'Select the cash account';
+  if(e.paymentMethod==='bank')return e.bankAccount?{bankAccount:e.bankAccount}:'Select the bank account';
+  if(e.paymentMethod==='cheque')return e.chequeNo?{method:'cheque'}:'Enter the cheque number';
+  if(e.paymentMethod==='credit')return {method:'credit'};
+  return 'Choose how it was paid / received';
+}
+async function postJournal(e,debit,credit){
+  await api('POST','/ledger/journal',{date:e.date,amount:e.amount,description:e.description+(e.reference?' Ref:'+e.reference:''),
+    reference:e.reference||'',chequeNo:e.chequeNo||'',debit,credit});
+  if(e.paymentMethod==='cash')loadCas();
+  if(e.paymentMethod==='bank')loadBaccs();
+}
 async function saveJournalEntry(){
   const e=eJournalEntry.value;
   if(!e.amount||e.amount<=0){mErr.value='Amount must be greater than 0';return;}
   if(!e.description){mErr.value='Description is required';return;}
+  const m=journalMoneySide(e);if(typeof m==='string'){mErr.value=m;return;}
   saving.value=true;mErr.value='';
   try{
-    const narration=e.description+(e.reference?' Ref:'+e.reference:'');
-
-    // DOUBLE ENTRY — always post both sides so every account is updated
-    // Side 1: the selected ledger account (e.g. Stationary)
-    await api('POST','/ledger-accounts/'+e.accountId+'/entries',{
-      date:e.date, account:e.accountName, accountType:e.accountType,
-      debit:  e.entryType==='debit'  ? e.amount : 0,
-      credit: e.entryType==='credit' ? e.amount : 0,
-      description:narration, reference:e.reference||'', sourceType:'journal'
-    });
-
-    // Side 2: the cash/bank account (opposite side of the entry)
-    // This makes it appear in the cash/bank statement automatically
-    if(e.paymentMethod==='cash'&&e.cashAccount){
-      const cashAcc=cas.value.find(c=>c._id===e.cashAccount);
-      const cashName='Cash - '+(cashAcc?.name||'Cash');
-      // Debit on expense = cash goes OUT = credit the cash account
-      // Credit on income  = cash comes IN = debit the cash account
-      const cashDebit  = e.entryType==='credit' ? e.amount : 0;
-      const cashCredit = e.entryType==='debit'  ? e.amount : 0;
-      await api('POST','/ledger-accounts/'+e.accountId+'/entries',{
-        date:e.date, account:cashName, accountType:'cash',
-        debit:cashDebit, credit:cashCredit,
-        description:narration, reference:e.reference||'', sourceType:'journal',
-        linkedCashAccount:e.cashAccount
-      });
-      // Adjust actual balance
-      const delta = e.entryType==='debit' ? -e.amount : e.amount;
-      await api('PUT','/cash-accounts/'+e.cashAccount+'/adjust',{amount:delta,description:narration});
-      loadCas();
-    } else if(e.paymentMethod==='bank'&&e.bankAccount){
-      const bankAcc=baccs.value.find(b=>b._id===e.bankAccount);
-      const bankName='Bank - '+(bankAcc?.name||'Bank');
-      const bankDebit  = e.entryType==='credit' ? e.amount : 0;
-      const bankCredit = e.entryType==='debit'  ? e.amount : 0;
-      await api('POST','/ledger-accounts/'+e.accountId+'/entries',{
-        date:e.date, account:bankName, accountType:'bank',
-        debit:bankDebit, credit:bankCredit,
-        description:narration, reference:e.reference||'', sourceType:'journal',
-        linkedBankAccount:e.bankAccount
-      });
-      const delta = e.entryType==='debit' ? -e.amount : e.amount;
-      await api('PUT','/banking/accounts/'+e.bankAccount+'/adjust',{amount:delta,description:narration});
-      loadBaccs();
-    }
+    // Debit = money out of the cash/bank (expense, cost); Credit = money in (income)
+    const acc={ledgerAccount:e.accountId};
+    await postJournal(e,e.entryType==='debit'?acc:m,e.entryType==='debit'?m:acc);
     mJournalEntry.value=false;
     // Refresh ledger detail if open
     if(mLedgerAccDetail.value&&ledgerAccDetail.value.account?._id){
@@ -349,100 +322,25 @@ async function saveQuickJournal(){
   if(!e.amount||e.amount<=0){mErr.value='Amount must be greater than 0';return;}
   if(!e.description){mErr.value='Description is required';return;}
   mErr.value='';
-
-  // Resolve debit/credit based on entry type — user only picks ONE side
-  let debitName='', creditName='';
-  const payAcc = e.paymentMethod==='cash'
-    ? cas.value.find(c=>c._id===e.cashAccount)
-    : e.paymentMethod==='bank'
-      ? baccs.value.find(b=>b._id===e.bankAccount)
-      : null;
-
+  // The user picks one account; the other side is where the money moved
+  let debit,credit;
   if(e.entryType==='expense'){
     if(!e.debitAccountId){mErr.value='Select an expense account';return;}
-    if(!e.paymentMethod){mErr.value='Select how it was paid';return;}
-    debitName = e.debitAccountName;
-    creditName = payAcc ? (e.paymentMethod==='cash'?'Cash - ':'Bank - ')+payAcc.name
-               : e.paymentMethod==='credit' ? 'Accounts Payable'
-               : e.paymentMethod==='cheque' ? 'Cheque Payments'
-               : e.paymentMethod;
+    const m=journalMoneySide(e);if(typeof m==='string'){mErr.value=m;return;}
+    debit={ledgerAccount:e.debitAccountId};credit=m;
   } else if(e.entryType==='income'){
     if(!e.creditAccountId){mErr.value='Select an income account';return;}
-    if(!e.paymentMethod){mErr.value='Select where it was received';return;}
-    creditName = e.creditAccountName;
-    debitName  = payAcc ? (e.paymentMethod==='cash'?'Cash - ':'Bank - ')+payAcc.name
-               : e.paymentMethod==='credit' ? 'Accounts Receivable'
-               : e.paymentMethod;
+    const m=journalMoneySide(e);if(typeof m==='string'){mErr.value=m;return;}
+    debit=m;credit={ledgerAccount:e.creditAccountId};
   } else {
-    // Manual
     if(!e.debitAccountId){mErr.value='Select a debit account';return;}
     if(!e.creditAccountId){mErr.value='Select a credit account';return;}
     if(e.debitAccountId===e.creditAccountId){mErr.value='Debit and credit must be different';return;}
-    debitName  = e.debitAccountName;
-    creditName = e.creditAccountName;
+    debit={ledgerAccount:e.debitAccountId};credit={ledgerAccount:e.creditAccountId};
   }
-
   saving.value=true;
   try{
-    const narration = e.description + (e.reference?' Ref:'+e.reference:'');
-    const debitAccId  = e.entryType==='expense'||e.entryType==='manual' ? e.debitAccountId  : null;
-    const creditAccId = e.entryType==='income' ||e.entryType==='manual' ? e.creditAccountId : null;
-    const debitType   = debitAccId  ? ledgerAccs.value.find(a=>a._id===debitAccId)?.type||'expense' : 'expense';
-    const creditType  = creditAccId ? ledgerAccs.value.find(a=>a._id===creditAccId)?.type||'income' : 'income';
-
-    if(debitAccId){
-      await api('POST','/ledger-accounts/'+debitAccId+'/entries',{
-        date:e.date, account:debitName, accountType:debitType,
-        debit:e.amount, credit:0, description:narration, reference:e.reference||'', sourceType:'journal'
-      });
-    } else {
-      // No ledger account for debit side (auto cash/bank) — just post a note
-    }
-    if(creditAccId){
-      await api('POST','/ledger-accounts/'+creditAccId+'/entries',{
-        date:e.date, account:creditName, accountType:creditType,
-        debit:0, credit:e.amount, description:narration, reference:e.reference||'', sourceType:'journal'
-      });
-    }
-    // Adjust cash/bank balance AND post the cash/bank side as a Ledger entry
-    // so it appears in the cash/bank statement automatically
-    if(e.paymentMethod==='cash'&&e.cashAccount){
-      const cashAcc=cas.value.find(c=>c._id===e.cashAccount);
-      const cashName='Cash - '+(cashAcc?.name||'Cash');
-      // For expense: cash goes OUT → credit cash; for income: cash comes IN → debit cash
-      const cashDebit  = e.entryType==='income'  ? e.amount : 0;
-      const cashCredit = e.entryType==='expense'  ? e.amount : 0;
-      // Only post if we have a real account ID for debit/credit
-      const postToId = e.entryType==='expense' ? e.debitAccountId
-                     : e.entryType==='income'  ? e.creditAccountId : null;
-      if(postToId){
-        await api('POST','/ledger-accounts/'+postToId+'/entries',{
-          date:e.date, account:cashName, accountType:'cash',
-          debit:cashDebit, credit:cashCredit,
-          description:narration, reference:e.reference||'', sourceType:'journal'
-        });
-      }
-      const delta = e.entryType==='expense' ? -e.amount : e.amount;
-      await api('PUT','/cash-accounts/'+e.cashAccount+'/adjust',{amount:delta,description:narration});
-      loadCas();
-    } else if(e.paymentMethod==='bank'&&e.bankAccount){
-      const bankAcc=baccs.value.find(b=>b._id===e.bankAccount);
-      const bankName='Bank - '+(bankAcc?.name||'Bank');
-      const bankDebit  = e.entryType==='income'  ? e.amount : 0;
-      const bankCredit = e.entryType==='expense'  ? e.amount : 0;
-      const postToId = e.entryType==='expense' ? e.debitAccountId
-                     : e.entryType==='income'  ? e.creditAccountId : null;
-      if(postToId){
-        await api('POST','/ledger-accounts/'+postToId+'/entries',{
-          date:e.date, account:bankName, accountType:'bank',
-          debit:bankDebit, credit:bankCredit,
-          description:narration, reference:e.reference||'', sourceType:'journal'
-        });
-      }
-      const delta = e.entryType==='expense' ? -e.amount : e.amount;
-      await api('PUT','/banking/accounts/'+e.bankAccount+'/adjust',{amount:delta,description:narration});
-      loadBaccs();
-    }
+    await postJournal(e,debit,credit);
     mQuickJournal.value=false;
     if(rpt.value&&rpt.value.date) loadRpt();
   }catch(err){mErr.value=err.message;}

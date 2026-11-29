@@ -4190,6 +4190,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 <option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option>
               </select>
             </div>
+            <div class="fl" v-if="eQuickJournal.paymentMethod==='cheque'"><label>Cheque No.</label>
+              <input v-model="eQuickJournal.chequeNo" class="fc" placeholder="e.g. 001234"/>
+            </div>
           </div>
           <div class="fl"><label>Reference <span style="font-size:10px;color:var(--tx3)">(optional)</span></label>
             <input v-model="eQuickJournal.reference" class="fc" placeholder="Receipt or reference number"/>

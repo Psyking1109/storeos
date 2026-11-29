@@ -4,6 +4,7 @@ const Ledger        = require('../models/Ledger');
 const mongoose      = require('mongoose');
 const { requirePermission } = require('../middleware/auth');
 const coa = requirePermission('chartOfAccounts');
+const { deleteJournal, updateJournal } = require('../utils/journal');
 
 // Seed default system accounts — called after mongoose connects
 async function seedLedgerAccounts() {
@@ -170,9 +171,10 @@ router.delete('/entries/:entryId', coa, async (req, res) => {
     if (!entry) return res.status(404).json({ error: 'Entry not found' });
     if (entry.sourceType !== 'journal' && entry.sourceType !== 'manual')
       return res.status(400).json({ error: 'Only manual journal entries can be deleted' });
-    await Ledger.findByIdAndDelete(req.params.entryId);
+    // Both sides of the journal go, and any cash/bank balance it moved is put back
+    await deleteJournal(req.params.entryId);
     res.json({ message: 'Deleted' });
-  } catch(e) { res.status(500).json({ error: e.message }); }
+  } catch(e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 // PUT update a ledger entry (manual only)
@@ -186,14 +188,10 @@ router.put('/entries/:entryId', coa, async (req, res) => {
     if (entry.sourceType !== 'journal' && entry.sourceType !== 'manual')
       return res.status(400).json({ error: 'Only manual journal entries can be edited' });
     const { description, reference, debit, credit, date } = req.body;
-    if (description !== undefined) entry.description = description;
-    if (reference !== undefined)   entry.reference   = reference;
-    if (debit     !== undefined)   entry.debit       = Number(debit)||0;
-    if (credit    !== undefined)   entry.credit      = Number(credit)||0;
-    if (date      !== undefined)   entry.date        = new Date(date);
-    await entry.save();
-    res.json(entry);
-  } catch(e) { res.status(400).json({ error: e.message }); }
+    // The entry stays on its side; both sides of the journal (and any cash/bank balance) follow the new amount
+    await updateJournal(req.params.entryId, { amount: entry.debit ? debit : credit, description, reference, date });
+    res.json(await Ledger.findById(req.params.entryId));
+  } catch(e) { res.status(e.status || 400).json({ error: e.message }); }
 });
 
 // POST manual journal entry directly to an account

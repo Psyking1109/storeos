@@ -8,6 +8,7 @@ const Expense      = require('../models/Expense');
 const Cheque       = require('../models/Cheque');
 const CashTransfer = require('../models/CashTransfer');
 const { requireAuth, requirePermission } = require('../middleware/auth');
+const { postJournal, LEGACY_MONEY } = require('../utils/journal');
 
 // GET daily ledger
 router.get('/daily', requireAuth, requirePermission('ledger'), async (req, res) => {
@@ -204,28 +205,27 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
 
     // (purchase payments now included in expense block above)
 
-    // Journal entries posted directly (via +Entry in Chart of Accounts or +Journal Entry in Daily Report)
-    // Query both 'journal' and 'manual' sourceTypes, exclude Cash/Bank side entries
-    const journalEntries = await Ledger.find({
-      sourceType: { $in: ['journal', 'manual'] },
-      date: df,
-      account: { $not: /^(Cash -|Bank -)/ }  // exclude the cash/bank side entries
-    }).sort({ createdAt: 1 });
-
-    // Group by account name
+    // Journal entries (Chart of Accounts "Post Entry" / "+ Journal Entry") that moved cash in a till.
+    // Only the cash side counts here; it is shown under the account on the other side.
+    // Older journals wrote the cash side as "Cash - <till>" with no link to the other row.
+    const journalEntries = await Ledger.find({ sourceType: { $in: ['journal', 'manual'] }, date: df }).sort({ createdAt: 1 }).lean();
+    const isCashLeg = je => (je.accountType === 'cash' && cashNames.includes(je.account)) ||
+      (LEGACY_MONEY.test(je.account) && je.account.startsWith('Cash - ') && cashNames.includes(je.account.slice(7)));
     const journalByAccount = {};
-    for (const je of journalEntries) {
-      if (je.debit > 0) {
-        if (!journalByAccount[je.account]) journalByAccount[je.account] = { total:0, items:[], type:je.accountType };
-        journalByAccount[je.account].total += je.debit;
-        journalByAccount[je.account].items.push({
-          ref: je.reference||'—', description: je.description, amount: je.debit, name: je.description
-        });
-      }
-      if (je.credit > 0 && ['income','revenue'].includes(je.accountType)) {
-        rows.push({ type:'income', label:je.account+' (Journal)', credit:je.credit, debit:null,
-          items:[{ ref:je.reference||'—', name:je.description, amount:je.credit }] });
-        totalCredit += je.credit;
+    for (const leg of journalEntries.filter(isCashLeg)) {
+      const amt = leg.debit || leg.credit;
+      const other = journalEntries.find(o => o !== leg && !isCashLeg(o) && !LEGACY_MONEY.test(o.account) && (leg.sourceId
+        ? String(o.sourceId) === String(leg.sourceId)
+        : !o.sourceId && o.description === leg.description && (leg.debit ? o.credit : o.debit) === amt));
+      const accName = other ? other.account : 'Journal';
+      const item = { ref: leg.reference || '—', description: leg.description, amount: amt, name: leg.description };
+      if (leg.credit > 0) {   // cash went out of the till
+        if (!journalByAccount[accName]) journalByAccount[accName] = { total: 0, items: [] };
+        journalByAccount[accName].total += amt;
+        journalByAccount[accName].items.push(item);
+      } else {                // cash came into the till
+        rows.push({ type: 'income', label: accName + ' (Journal)', credit: amt, debit: null, items: [item] });
+        totalCredit += amt;
       }
     }
     for (const [accName, data] of Object.entries(journalByAccount)) {
@@ -274,6 +274,12 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+
+// POST a journal entry: both sides at once, moving the cash/bank balance (see utils/journal.js)
+router.post('/journal', requireAuth, requirePermission('chartOfAccounts'), async (req, res) => {
+  try { res.status(201).json(await postJournal(req.body)); }
+  catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
 
 // POST a direct journal entry pair (debit + credit) to Ledger collection
 // Used for cash/bank side of journal entries where no LedgerAccount doc exists

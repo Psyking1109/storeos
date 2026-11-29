@@ -10,6 +10,7 @@ const Expense      = require('../models/Expense');
 const CashEntry    = require('../models/CashEntry');
 const Invoice      = require('../models/Invoice');
 const Purchase     = require('../models/Purchase');
+const { deleteJournal, updateJournal } = require('../utils/journal');
 
 // GET all cash accounts
 router.get('/', requireAuth, async (req, res) => {
@@ -149,25 +150,14 @@ router.delete('/:id/entries/:source/:sourceId', requireAuth, manage, async (req,
       res.json({ message: 'Expense deleted, balance restored' });
 
     } else if (source === 'journal') {
-      const entry = await Ledger.findById(sourceId);
-      if (!entry) return res.status(404).json({ error: 'Entry not found' });
-      // Reverse the cash balance change
-      // In cash account: credit entry = cash went out → restore by adding back
-      //                  debit entry  = cash came in  → restore by subtracting
-      const delta = entry.credit > 0 ? entry.credit : -entry.debit;
-      await CashAccount.findByIdAndUpdate(id, { $inc: { currentBalance: delta } });
-      // Also delete the paired expense/income ledger entry
-      await Ledger.deleteMany({
-        description: entry.description,
-        date: entry.date,
-        sourceType: { $in: ['journal','manual'] }
-      });
+      // Both sides go, and the till balance moves back (utils/journal.js)
+      await deleteJournal(sourceId);
       res.json({ message: 'Journal entry deleted, balance restored' });
 
     } else {
       res.status(400).json({ error: 'Cannot delete ' + source + ' entries from here. Go to ' + source + 's page.' });
     }
-  } catch(e) { res.status(500).json({ error: e.message }); }
+  } catch(e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 // PUT update a cash account entry amount/description
@@ -199,30 +189,13 @@ router.put('/:id/entries/:source/:sourceId', requireAuth, manage, async (req, re
       res.json({ message: 'Updated' });
 
     } else if (source === 'journal') {
-      const entry = await Ledger.findById(sourceId);
-      if (!entry) return res.status(404).json({ error: 'Entry not found' });
-      const oldAmount = entry.credit || entry.debit;
-      const newAmount = Number(amount) || oldAmount;
-      const diff = newAmount - oldAmount;
-      // credit entry = cash went out → more amount = more debit (cash reduced more)
-      const balanceDelta = entry.credit > 0 ? -diff : diff;
-      await CashAccount.findByIdAndUpdate(id, { $inc: { currentBalance: balanceDelta } });
-      // Update both paired ledger entries
-      if (entry.credit > 0) {
-        await Ledger.updateMany({ description: entry.description, date: entry.date, sourceType: { $in: ['journal','manual'] } },
-          { $set: { credit: newAmount } });
-        // Also update the expense side
-        await Ledger.updateMany({ description: entry.description, date: entry.date, debit: { $gt: 0 }, sourceType: { $in: ['journal','manual'] } },
-          { $set: { debit: newAmount, description: description||entry.description } });
-      } else {
-        await Ledger.updateMany({ description: entry.description, date: entry.date, sourceType: { $in: ['journal','manual'] } },
-          { $set: { debit: newAmount } });
-      }
+      // Both sides change together and the till balance follows (utils/journal.js)
+      await updateJournal(sourceId, { amount, description, date });
       res.json({ message: 'Updated' });
     } else {
       res.status(400).json({ error: 'Cannot edit ' + source + ' entries from here' });
     }
-  } catch(e) { res.status(500).json({ error: e.message }); }
+  } catch(e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 module.exports = router;
@@ -284,14 +257,11 @@ router.get('/:id/ledger', requireAuth, manage, async (req, res) => {
       rows.push({ date: ce.date, description: ce.category + (ce.description ? ' — ' + ce.description : ''), reference: ce.reference || '', type: ce.type === 'in' ? 'credit' : 'debit', amount: ce.amount, source: 'manual' });
     }
 
-    // Journal entries paid from/to this cash account
-    // Ledger imported at top
+    // Journal entries paid from/to this cash account: the journal's cash side, by exact account name
+    // (older journals wrote it as "Cash - <name>"). Never by description — that picked up other accounts.
     const journalRows = await Ledger.find({
       sourceType: 'journal',
-      $or: [
-        { description: { $regex: acc.name, $options: 'i' } },
-        { account: { $regex: 'Cash - '+acc.name, $options: 'i' } }
-      ],
+      $or: [{ account: acc.name, accountType: 'cash' }, { account: 'Cash - ' + acc.name }],
       ...(Object.keys(dateFilter).length ? { date: dateFilter } : {})
     });
     for (const j of journalRows) {
