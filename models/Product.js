@@ -10,6 +10,7 @@ const locationStockSchema = new mongoose.Schema({
 const productSchema = new mongoose.Schema({
   name:             { type: String, required: true, trim: true },
   sku:              { type: String, unique: true, sparse: true, trim: true },
+  archivedSku:      { type: String, default: '' },   // SKU it had when deleted (the SKU itself is freed for reuse)
   category:         { type: String, default: 'General', trim: true },
   brand:            { type: String, default: '', trim: true },   // optional
   unit:             { type: String, default: 'pcs' },       // base unit e.g. "bag"

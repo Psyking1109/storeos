@@ -5,13 +5,20 @@ const StoreLocation = require('../models/StoreLocation');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const escapeRegex = require('../utils/escapeRegex');
 
+// A deleted (inactive) product gives up its SKU so a new product can use it
+async function releaseSku(sku, exceptId) {
+  const s = String(sku ?? '').trim();
+  if (!s) return;
+  await Product.updateMany({ sku: s, active: false, ...(exceptId ? { _id: { $ne: exceptId } } : {}) },
+    { $set: { archivedSku: s }, $unset: { sku: 1 } });
+}
 const dupSku = err => err && err.code === 11000 && /sku/.test(err.message) ? `SKU "${err.keyValue?.sku}" is already used by another product` : '';
 
 router.get('/', requireAuth, async (req, res) => {
   try {
     const { search, category, brand, active } = req.query;
     let query = {};
-    if (active !== 'all' && !search) query.active = true;  // when searching, show all products
+    if (active !== 'all') query.active = true;  // deleted products never come up (invoice / purchase search included)
     if (search) {
       const rx = { $regex: escapeRegex(search), $options: 'i' };
       query.$or = [{ name: rx }, { sku: rx }, { barcode: rx }, { brand: rx }];
@@ -35,7 +42,7 @@ router.get('/meta/brands', requireAuth, async (req, res) => {
   try {
     // One entry per brand, ignoring case ("ACME" and "Acme" are the same brand)
     const seen = new Map();
-    for (const b of await Product.distinct('brand')) {
+    for (const b of await Product.distinct('brand', { active: { $ne: false } })) {
       const name = (b || '').trim();
       if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
     }
@@ -120,6 +127,7 @@ router.post('/', requireAuth, requirePermission('inventory', 'purchases'), async
     if (typeof req.body.brand === 'string') req.body.brand = req.body.brand.trim();
     // SKU is unique but optional: an empty one is left out, or a second product without SKU would clash on ""
     if (!String(req.body.sku ?? '').trim()) delete req.body.sku;
+    else await releaseSku(req.body.sku);
     if (req.body.trackStock === false) Object.assign(req.body, { stock: 0, looseStock: 0, locationStock: [], minStock: 0, allowLoose: false });
     // Opening stock: whole units + loose (e.g. 2 bags + 3 kg)
     const b = req.body;
@@ -137,6 +145,7 @@ router.put('/:id', requireAuth, requirePermission('inventory'), async (req, res)
     const data = req.body;
     if (typeof data.brand === 'string') data.brand = data.brand.trim();
     if ('sku' in data && !String(data.sku ?? '').trim()) { delete data.sku; data.$unset = { sku: 1 }; }
+    else if ('sku' in data) await releaseSku(data.sku, req.params.id);
     // Untracked: keep the old stock numbers untouched (ignored while untracked, shown again if switched back)
     if (data.trackStock === false) { delete data.stock; delete data.looseStock; delete data.locationStock; }
     // Stock adjustments (body without trackStock) aren't allowed on an untracked item
@@ -193,8 +202,14 @@ router.patch('/:id/stock', requireAuth, async (req, res) => {
 
 router.delete('/:id', requireAuth, requirePermission('inventory'), async (req, res) => {
   try {
-    await Product.findByIdAndUpdate(req.params.id, { active: false });
-    res.json({ message: 'Product deactivated' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    // Kept (not erased) because invoices and purchases point to it; hidden everywhere, and its SKU is freed
+    const p = await Product.findById(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Not found' });
+    const update = { $set: { active: false } };
+    if (p.sku) { update.$set.archivedSku = p.sku; update.$unset = { sku: 1 }; }
+    await Product.updateOne({ _id: p._id }, update);
+    res.json({ message: 'Product deleted' });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

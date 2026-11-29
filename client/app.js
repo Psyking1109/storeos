@@ -642,7 +642,7 @@ async function printStockSheet(){
     for(const p of list){
       if(o.sort==='cat'&&(p.category||'General')!==cat){cat=p.category||'General';html+='<tr><td colspan="'+cols.length+'" style="padding:8px 8px 4px;font-weight:700;color:#204d4a;border-bottom:2px solid #204d4a">'+tbEsc(cat)+'</td></tr>';}
       total+=ssValue(p);
-      html+='<tr><td style="'+td+';color:#888">'+(++i)+'</td><td style="'+td+'">'+tbEsc(p.name)+(p.sku?'<div style="font-size:10px;color:#888">'+tbEsc(p.sku)+'</div>':'')+'</td>'+
+      html+='<tr><td style="'+td+';color:#888">'+(++i)+'</td><td style="'+td+'">'+tbEsc(p.name)+(p.sku||p.archivedSku?'<div style="font-size:10px;color:#888">'+tbEsc(p.sku||p.archivedSku)+'</div>':'')+'</td>'+
         '<td style="'+td+'">'+tbEsc(p.brand||'')+'</td><td style="'+td+'">'+tbEsc(p.category||'')+'</td><td style="'+td+'">'+tbEsc(p.unit||'')+'</td>'+
         '<td style="'+tdr+';font-weight:600;white-space:nowrap">'+tbEsc(ssInStock(p))+'</td>'+
         (o.counted?'<td style="padding:5px 8px;min-width:70px"><div style="border-bottom:1px solid #333;height:16px"></div></td>':'')+
@@ -665,7 +665,7 @@ async function downloadStockSheetCsv(){
     if(o.showCost)head.push('Cost','Value');
     const rows=[head];
     list.forEach((p,i)=>{
-      const r=[String(i+1),p.name,p.sku||'',p.brand||'',p.category||'',p.unit||'',ssInStock(p)];
+      const r=[String(i+1),p.name,p.sku||p.archivedSku||'',p.brand||'',p.category||'',p.unit||'',ssInStock(p)];
       if(o.counted)r.push('');
       if(o.notes)r.push('');
       if(o.showCost)r.push(p.costPrice||0,ssValue(p));
