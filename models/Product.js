@@ -41,6 +41,20 @@ productSchema.index({ name: 1 });
 productSchema.index({ category: 1, active: 1 });
 productSchema.index({ brand: 1 });
 
+// Whole units + loose remainder, with the loose part always below one whole unit
+// (2 bags + 30 kg at 25 kg/bag → 3 bags + 5 kg; 2 bags − 3 kg → 1 bag + 22 kg)
+productSchema.statics.splitLoose = function(stock, looseStock, conversion) {
+  const r3 = n => Math.round(n * 1000) / 1000;
+  let bags = Number(stock) || 0, loose = Number(looseStock) || 0;
+  const conv = Number(conversion) || 0;
+  if (!(conv > 0)) return { stock: r3(bags), looseStock: r3(loose) };
+  const carry = Math.floor((loose + 1e-9) / conv);   // negative loose borrows whole units
+  bags += carry; loose = r3(loose - carry * conv);
+  if (loose < 0) { bags -= 1; loose = r3(loose + conv); }      // float edges
+  if (loose >= conv) { bags += 1; loose = r3(loose - conv); }
+  return { stock: r3(bags) || 0, looseStock: loose || 0 };   // (|| 0 drops a -0)
+};
+
 // Calculate looseSellingPrice if not set
 productSchema.pre('save', function(next) {
   if (this.allowLoose && this.looseConversion > 0 && !this.looseSellingPrice && this.sellingPrice) {

@@ -5,6 +5,8 @@ const StoreLocation = require('../models/StoreLocation');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const escapeRegex = require('../utils/escapeRegex');
 
+const dupSku = err => err && err.code === 11000 && /sku/.test(err.message) ? `SKU "${err.keyValue?.sku}" is already used by another product` : '';
+
 router.get('/', requireAuth, async (req, res) => {
   try {
     const { search, category, brand, active } = req.query;
@@ -116,17 +118,25 @@ router.get('/:id', requireAuth, async (req, res) => {
 router.post('/', requireAuth, requirePermission('inventory', 'purchases'), async (req, res) => {
   try {
     if (typeof req.body.brand === 'string') req.body.brand = req.body.brand.trim();
+    // SKU is unique but optional: an empty one is left out, or a second product without SKU would clash on ""
+    if (!String(req.body.sku ?? '').trim()) delete req.body.sku;
     if (req.body.trackStock === false) Object.assign(req.body, { stock: 0, looseStock: 0, locationStock: [], minStock: 0, allowLoose: false });
+    // Opening stock: whole units + loose (e.g. 2 bags + 3 kg)
+    const b = req.body;
+    if ((Number(b.stock) || 0) < 0 || (Number(b.looseStock) || 0) < 0) return res.status(400).json({ error: "Opening stock can't be negative" });
+    if (b.allowLoose && Number(b.looseConversion) > 0) Object.assign(b, Product.splitLoose(b.stock, b.looseStock, b.looseConversion));
+    else b.looseStock = 0;
     const product = new Product(req.body);
     await product.save();
     res.status(201).json(product);
-  } catch (err) { res.status(400).json({ error: err.message }); }
+  } catch (err) { res.status(400).json({ error: dupSku(err) || err.message }); }
 });
 
 router.put('/:id', requireAuth, requirePermission('inventory'), async (req, res) => {
   try {
     const data = req.body;
     if (typeof data.brand === 'string') data.brand = data.brand.trim();
+    if ('sku' in data && !String(data.sku ?? '').trim()) { delete data.sku; data.$unset = { sku: 1 }; }
     // Untracked: keep the old stock numbers untouched (ignored while untracked, shown again if switched back)
     if (data.trackStock === false) { delete data.stock; delete data.looseStock; delete data.locationStock; }
     // Stock adjustments (body without trackStock) aren't allowed on an untracked item
@@ -144,10 +154,29 @@ router.put('/:id', requireAuth, requirePermission('inventory'), async (req, res)
       // Recompute total stock from locations
       data.stock = data.locationStock.reduce((s, l) => s + (l.stock || 0), 0);
     }
+    // Keep the loose part below one whole unit, using this product's conversion (changed or not)
+    if (!data.locationStock && ['stock', 'looseStock', 'looseConversion', 'allowLoose'].some(k => k in data)) {
+      const cur = await Product.findById(req.params.id);
+      if (cur) {
+        const allow = 'allowLoose' in data ? !!data.allowLoose : cur.allowLoose;
+        const conv = Number('looseConversion' in data ? data.looseConversion : cur.looseConversion) || 0;
+        if (allow && conv > 0) {
+          if ('stock' in data || 'looseStock' in data) {
+            Object.assign(data, Product.splitLoose('stock' in data ? data.stock : cur.stock, 'looseStock' in data ? data.looseStock : cur.looseStock, conv));
+          } else if ((cur.looseStock || 0) >= conv) {
+            // Only the conversion changed: move whole units out of the loose part without
+            // rewriting the unit count (a sale since the form was opened must not be undone)
+            const n = Product.splitLoose(0, cur.looseStock, conv);
+            data.looseStock = n.looseStock;
+            data.$inc = { stock: n.stock };
+          }
+        }
+      }
+    }
     const product = await Product.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
     if (!product) return res.status(404).json({ error: 'Not found' });
     res.json(product);
-  } catch (err) { res.status(400).json({ error: err.message }); }
+  } catch (err) { res.status(400).json({ error: dupSku(err) || err.message }); }
 });
 
 router.patch('/:id/stock', requireAuth, async (req, res) => {

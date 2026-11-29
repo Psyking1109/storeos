@@ -708,9 +708,10 @@ function lineStockWarning(item){
   if(!item.product||item.trackStock===false)return'';
   const p=prods.value.find(x=>x._id===item.product);
   if(!p)return'';
-  const availBase=(p.stock||0)+(p.looseConversion>0?(p.looseStock||0)/p.looseConversion:0);
+  const loose=p.allowLoose&&p.looseConversion>0?(p.looseStock||0):0;
+  const availBase=(p.stock||0)+(loose?loose/p.looseConversion:0);
   const needBase=item.looseMode&&item.looseConversion>0?(item.qty||0)/item.looseConversion:(item.qty||0);
-  if(needBase>availBase+1e-9)return`Only ${p.stock||0} ${p.unit} in stock`;
+  if(needBase>availBase+1e-9)return`Only ${p.stock||0} ${p.unit}${loose?' + '+loose+' '+p.looseUnit:''} in stock`;
   return'';
 }
 
@@ -850,7 +851,7 @@ const prodsByCategory=computed(()=>{
 
 // ── QUICK PRODUCT (create product without closing PO modal) ────────────────
 const mQuickProd=ref(false);
-function openQuickProd(){eProd.value={name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
+function openQuickProd(){eProd.value={name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
 async function saveQuickProd(){
   saving.value=true;mErr.value='';
   try{
@@ -1042,15 +1043,31 @@ watch(pg,async p=>{
   if(p==='cosettings'){mErr.value='';coSettingsOk.value='';loadCoSettings();loadLedgerAccs();}
 });
 watch(ledV,()=>loadLed());
-function openProd(p){eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
+function openProd(p){eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
 function addProdLoc(){const unused=locs.value.filter(l=>!eProd.value.locationStock?.some(ls=>ls.location?.toString()===l._id.toString()));if(!unused.length){alert('All locations added');return;}const l=unused[0];if(!eProd.value.locationStock)eProd.value.locationStock=[];eProd.value.locationStock.push({location:l._id,locationName:l.name,stock:0});}
+// Whole + loose stock as it will be saved (loose always below one whole unit) — mirrors Product.splitLoose
+function looseSplit(stock,loose,conv){
+  const r3=x=>Math.round(x*1000)/1000;let b=+stock||0,l=+loose||0;conv=+conv||0;
+  if(!(conv>0))return{stock:r3(b),looseStock:r3(l)};
+  const c=Math.floor((l+1e-9)/conv);b+=c;l=r3(l-c*conv);
+  if(l<0){b-=1;l=r3(l+conv);}if(l>=conv){b+=1;l=r3(l-conv);}
+  return{stock:r3(b)||0,looseStock:l||0};
+}
+// "3 bag + 5 kg" for the product form, only when the loose part spills into whole units
+function prodStockPreview(e){
+  if(!e.allowLoose||!(+e.looseConversion>0)||!(+e.looseStock))return '';
+  const r=looseSplit(e.stock,e.looseStock,e.looseConversion);
+  if(r.stock===(+e.stock||0))return '';
+  return 'Saved as '+r.stock+' '+(e.unit||'')+' + '+r.looseStock+' '+(e.looseUnit||'');
+}
 // Untracked items (services, labour…) carry no stock settings; an edit leaves the old stock number alone.
 // An edit never sends the stock it was opened with: sales since then would be undone. Stock is only sent
 // when the owner typed it (switching tracking back on) or changed the per-location numbers.
 function prodPayload(){
   const p={...eProd.value};const reTrack=p._wasUntracked;const locSame=JSON.stringify(p.locationStock||[])===p._origLoc;
   delete p._wasUntracked;delete p._origLoc;
-  if(p.trackStock===false){Object.assign(p,{minStock:0,allowLoose:false});if(p._id){delete p.stock;delete p.looseStock;delete p.locationStock;}else p.stock=0;}
+  if(p.trackStock===false){Object.assign(p,{minStock:0,allowLoose:false});if(p._id){delete p.stock;delete p.looseStock;delete p.locationStock;}else{p.stock=0;p.looseStock=0;}}
+  else if(!p.allowLoose&&!p._id)p.looseStock=0;
   else if(p._id){if(!reTrack){delete p.stock;delete p.looseStock;}if(locSame)delete p.locationStock;}
   return p;
 }
@@ -1900,7 +1917,7 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,

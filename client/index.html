@@ -1909,6 +1909,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div v-if="!eProd.trackStock" style="font-size:12px;color:var(--tx3);margin-top:-4px">Stock isn't counted for this item (good for services, labour, delivery)</div>
         <div class="fr" v-if="eProd._id&&eProd._wasUntracked&&eProd.trackStock&&!eProd.locationStock?.length">
           <div class="fl"><label>Stock on hand <span style="font-size:10px;color:var(--tx3)">(last count before tracking was turned off — correct it if needed)</span></label><input v-model="eProd.stock" type="number" class="fc" @blur="eProd.stock=+eProd.stock||0"/></div>
+          <div class="fl" v-if="eProd.allowLoose"><label>+ Loose <span style="font-size:10px;color:var(--tx3)">({{eProd.looseUnit||'loose units'}})</span></label><input v-model="eProd.looseStock" type="number" min="0" step="0.001" class="fc" @blur="eProd.looseStock=Math.max(0,+eProd.looseStock||0)"/></div>
         </div>
 
         <!-- Prices (not mandatory) -->
@@ -1952,9 +1953,11 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 
         <!-- Opening stock + Description -->
         <div class="fr" v-if="!eProd._id">
-          <div class="fl" v-if="eProd.trackStock"><label>Opening Stock</label><input v-model="eProd.stock" type="number" class="fc" placeholder="0" @blur="eProd.stock=+eProd.stock||0"/></div>
+          <div class="fl" v-if="eProd.trackStock"><label>Opening Stock <span style="font-size:10px;color:var(--tx3)">({{eProd.unit||'full units'}})</span></label><input v-model="eProd.stock" type="number" min="0" class="fc" placeholder="0" @blur="eProd.stock=Math.max(0,+eProd.stock||0)"/></div>
+          <div class="fl" v-if="eProd.trackStock&&eProd.allowLoose"><label>+ Loose <span style="font-size:10px;color:var(--tx3)">({{eProd.looseUnit||'loose units'}})</span></label><input v-model="eProd.looseStock" type="number" min="0" step="0.001" class="fc" placeholder="0" @blur="eProd.looseStock=Math.max(0,+eProd.looseStock||0)"/></div>
           <div class="fl"><label>Description</label><input v-model="eProd.description" class="fc" placeholder="Optional"/></div>
         </div>
+        <div v-if="!eProd._id&&eProd.trackStock&&prodStockPreview(eProd)" style="font-size:11px;color:var(--tx3);margin-top:-6px">{{prodStockPreview(eProd)}}</div>
 
         <!-- Location stock -->
         <template v-if="eProd._id&&locs.length&&eProd.trackStock">
