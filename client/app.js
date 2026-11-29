@@ -1025,7 +1025,7 @@ watch(pg,async p=>{
   if(p==='undel'){docTypeFilt.value='undelivered';loadInvs();}
   if(p==='po'){loadPOs();loadSupps();loadTxRates();}
   if(p==='cust')loadCusts();
-  if(p==='sup')loadSupps();
+  if(p==='sup'){loadSupps();loadBrands();}
   if(p==='cash'){loadCas();loadXfers();loadBaccs();}
   if(p==='exp'){loadExps();loadExpCats();loadCas();loadBaccs();}
   if(p==='bank'){loadBaccs();loadBTxs();}
@@ -1267,7 +1267,7 @@ function calcInv(){try{
 function openNewInv(docType){nInv.value=fInv();if(docType)nInv.value.type=docType;invNoPreview.value='';iSrch.value='';iSrchRes.value=[];mErr.value='';loadCusts();loadTxRates();loadInvTypes();loadCas();loadBaccs();mInv.value=true;}
 async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/invoices',nInv.value);mInv.value=false;loadInvs();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delInv(id){if(!confirm('Delete invoice?'))return;try{await api('DELETE','/invoices/'+id);loadInvs();}catch(e){alert(e.message);}}
-async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;}try{poSrchRes.value=(await api('GET','/products?search='+encodeURIComponent(poSrch.value)+'&limit=12')).slice(0,8);}catch(e){}}
+async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;}try{poSrchRes.value=suppBrandsFirst(await api('GET','/products?search='+encodeURIComponent(poSrch.value)+'&limit=12'),nPO.value.supplier).slice(0,8);}catch(e){}}
 function addProdToPO(p){const isImp=nPO.value.purchaseType==='import';nPO.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0});poSrch.value='';poSrchRes.value=[];calcPO();}
 function addTaxToPOLine(item,code){if(!code||item.taxLines.some(tl=>tl.taxCode===code))return;const tr=txRates.value.find(t=>t.code===code);if(!tr)return;item.taxLines.push({taxCode:tr.code,taxName:tr.name,rate:tr.rate,amount:0});calcPO();}
 function calcPO(){
@@ -1289,8 +1289,24 @@ function openNewPO(type){nPO.value=fPO(type);poSrch.value='';poSrchRes.value=[];
 async function savePO(){if(!nPO.value.items.length){mErr.value='Add at least one item';return;}if(+nPO.value.paid>0){const pe=payAccountErr(nPO.value.paymentMode,nPO.value.cashAccount,nPO.value.bankAccount,nPO.value.chequeNo,'out');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/purchases',nPO.value);mPO.value=false;loadPOs();}catch(e){mErr.value=e.message;}saving.value=false;}
 function openCust(c){eCust.value=c?{...c}:{name:'',phone:'',email:'',tin:'',address:''};mCust.value=true;}
 async function saveCust(){saving.value=true;try{if(eCust.value._id)await api('PUT','/customers/'+eCust.value._id,eCust.value);else await api('POST','/customers',eCust.value);mCust.value=false;loadCusts();}catch(e){alert(e.message);}saving.value=false;}
-function openSupp(s){eSupp.value=s?{...s}:{name:'',phone:'',email:'',address:''};mSupp.value=true;}
-async function saveSupp(){saving.value=true;try{if(eSupp.value._id)await api('PUT','/suppliers/'+eSupp.value._id,eSupp.value);else await api('POST','/suppliers',eSupp.value);mSupp.value=false;loadSupps();}catch(e){alert(e.message);}saving.value=false;}
+function openSupp(s){eSupp.value=s?{...s,brands:[...(s.brands||[])]}:{name:'',phone:'',email:'',address:'',brands:[]};suppBrandIn.value='';mSupp.value=true;}
+async function saveSupp(){addSuppBrand();saving.value=true;try{if(eSupp.value._id)await api('PUT','/suppliers/'+eSupp.value._id,eSupp.value);else await api('POST','/suppliers',eSupp.value);mSupp.value=false;loadSupps();loadBrands();}catch(e){alert(e.message);}saving.value=false;}
+// Brands a supplier sells: picked from existing brands or typed new (same name ignoring case = same brand)
+const suppBrandIn=ref('');const suppBrandFilter=ref('');
+function addSuppBrand(){
+  const typed=suppBrandIn.value.trim();suppBrandIn.value='';if(!typed)return;
+  const name=brandList.value.find(b=>b.toLowerCase()===typed.toLowerCase())||typed;
+  const list=eSupp.value.brands||(eSupp.value.brands=[]);
+  if(!list.some(b=>b.toLowerCase()===name.toLowerCase()))list.push(name);
+}
+const suppsShown=computed(()=>{const b=suppBrandFilter.value.toLowerCase();return b?supps.value.filter(s=>(s.brands||[]).some(x=>x.toLowerCase()===b)):supps.value;});
+// Purchase item search: the chosen supplier's brands first (search order kept otherwise)
+function suppBrandsFirst(list,supplierId){
+  const own=new Set(((supps.value.find(s=>s._id===String(supplierId?._id||supplierId||''))||{}).brands||[]).map(b=>b.toLowerCase()));
+  if(!own.size)return list;
+  const mine=p=>own.has((p.brand||'').toLowerCase());
+  return [...list.filter(mine),...list.filter(p=>!mine(p))];
+}
 async function viewSuppHist(s){try{suppHist.value=await api('GET','/suppliers/'+s._id);mSuppH.value=true;}catch(e){alert(e.message);}}
 function openCA(a){eCA.value=a?{...a}:{name:'',description:'',openingBalance:0};mCA.value=true;}
 async function saveCA(){if(!eCA.value.name){alert('Name required');return;}saving.value=true;try{if(eCA.value._id)await api('PUT','/cash-accounts/'+eCA.value._id,eCA.value);else await api('POST','/cash-accounts',eCA.value);mCA.value=false;loadCas();}catch(e){alert(e.message);}saving.value=false;}
@@ -1528,7 +1544,7 @@ async function savePONotes(){
 // ── PO DETAIL EDITING ───────────────────────────────────────────────────────
 async function poDetSrchProds(){
   if(!poDetSrch.value.trim()){poDetSrchRes.value=[];return;}
-  try{poDetSrchRes.value=(await api('GET','/products?search='+encodeURIComponent(poDetSrch.value)+'&limit=12')).slice(0,8);}catch(e){}
+  try{if(!supps.value.length)await loadSupps();poDetSrchRes.value=suppBrandsFirst(await api('GET','/products?search='+encodeURIComponent(poDetSrch.value)+'&limit=12'),poDet.value.supplier).slice(0,8);}catch(e){}
 }
 function poDetAddItem(p){
   const isImp=poDet.value.purchaseType==='import';
@@ -1911,7 +1927,7 @@ openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
 previewInvNo,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,openSupp,saveSupp,viewSuppHist,
-openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
+suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
 openBAcc,saveBAcc,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,

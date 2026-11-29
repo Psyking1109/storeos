@@ -35,14 +35,34 @@ router.get('/:id', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// What the supplier form may change. The balance moves only through purchases and payments
+// (the form used to send back the balance it was opened with, undoing payments made since).
+function supplierFields(body) {
+  const data = { ...body };
+  delete data.balance; delete data._id;
+  if ('brands' in data) {
+    const seen = new Map();   // one entry per brand, ignoring case
+    for (const b of Array.isArray(data.brands) ? data.brands : []) {
+      const name = String(b ?? '').trim();
+      if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+    }
+    data.brands = [...seen.values()];
+  }
+  return data;
+}
+
 router.post('/', async (req, res) => {
-  try { const s = new Supplier(req.body); await s.save(); res.status(201).json(s); }
+  try { const s = new Supplier(supplierFields(req.body)); await s.save(); res.status(201).json(s); }
   catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 router.put('/:id', async (req, res) => {
-  try { res.json(await Supplier.findByIdAndUpdate(req.params.id, req.body, { new: true })); }
-  catch (err) { res.status(400).json({ error: err.message }); }
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const s = await Supplier.findByIdAndUpdate(req.params.id, supplierFields(req.body), { new: true, runValidators: true });
+    if (!s) return res.status(404).json({ error: 'Not found' });
+    res.json(s);
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 router.delete('/:id', async (req, res) => {

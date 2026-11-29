@@ -579,17 +579,19 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 
 <!-- SUPPLIERS -->
 <template v-if="pg==='sup'">
-  <div class="topbar"><h2>Suppliers</h2><div class="tba"><button class="btn btn-p" @click="openSupp()">+ New</button></div></div>
+  <div class="topbar"><h2>Suppliers</h2><div class="tba">
+    <select v-model="suppBrandFilter" class="fc" style="width:140px"><option value="">All brands</option><option v-for="b in brandList" :key="b" :value="b">{{b}}</option></select>
+    <button class="btn btn-p" @click="openSupp()">+ New</button></div></div>
   <div class="content">
     <div class="card"><div class="tw"><table>
       <thead><tr><th>Name</th><th>Phone</th><th style="text-align:right">Balance Owed</th><th></th></tr></thead>
       <tbody>
-        <tr v-for="s in supps" :key="s._id">
-          <td style="font-weight:600;color:var(--txt)">{{s.name}}</td><td class="mn">{{s.phone||'—'}}</td>
+        <tr v-for="s in suppsShown" :key="s._id">
+          <td><div style="font-weight:600;color:var(--txt)">{{s.name}}</div><div v-if="(s.brands||[]).length" style="font-size:11px;color:var(--tx3)">{{s.brands.join(' · ')}}</div></td><td class="mn">{{s.phone||'—'}}</td>
           <td class="mn" style="text-align:right" :class="s.balance>0?'cr':'cg'">{{f(s.balance)}}</td>
           <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openSupp(s)">Edit</button><button class="btn btn-b btn-sm" @click="viewSuppHist(s)">History</button><button class="btn btn-b btn-sm" @click="openPartyStmt('supplier',s)">Statement</button></div></td>
         </tr>
-        <tr v-if="!supps.length"><td colspan="4" class="emp"><div class="eic">🏭</div><div>No suppliers</div></td></tr>
+        <tr v-if="!suppsShown.length"><td colspan="4" class="emp"><div class="eic">🏭</div><div>{{suppBrandFilter?'No supplier for this brand':'No suppliers'}}</div></td></tr>
       </tbody>
     </table></div></div>
   </div>
@@ -2200,6 +2202,12 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div class="fl"><label>Name *</label><input v-model="eSupp.name" class="fc"/></div>
       <div class="fr"><div class="fl"><label>Phone</label><input v-model="eSupp.phone" class="fc"/></div><div class="fl"><label>Email</label><input v-model="eSupp.email" class="fc" type="email"/></div></div>
       <div class="fl"><label>Address</label><textarea v-model="eSupp.address" class="fc" rows="2"></textarea></div>
+      <div class="fl"><label>Brands they supply <span style="font-size:10px;color:var(--tx3)">(optional)</span></label>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:5px" v-if="(eSupp.brands||[]).length">
+          <span v-for="(b,bi) in eSupp.brands" :key="b" class="txbadge">{{b}}<span class="rm" @click="eSupp.brands.splice(bi,1)">×</span></span>
+        </div>
+        <div style="display:flex;gap:6px"><input v-model="suppBrandIn" class="fc" list="brandOpts" placeholder="Pick or type a brand" @keydown.enter.prevent="addSuppBrand"/><button class="btn btn-o btn-sm" @click="addSuppBrand">Add</button></div>
+      </div>
     </div></div>
     <div class="mf"><button class="btn btn-o" @click="mSupp=false">Cancel</button><button class="btn btn-p" @click="saveSupp" :disabled="saving">Save</button></div>
   </div>

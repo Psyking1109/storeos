@@ -42,7 +42,9 @@ router.get('/meta/brands', requireAuth, async (req, res) => {
   try {
     // One entry per brand, ignoring case ("ACME" and "Acme" are the same brand)
     const seen = new Map();
-    for (const b of await Product.distinct('brand', { active: { $ne: false } })) {
+    const Supplier = require('../models/Supplier');
+    const names = [...await Product.distinct('brand', { active: { $ne: false } }), ...await Supplier.distinct('brands', { active: { $ne: false } })];
+    for (const b of names) {
       const name = (b || '').trim();
       if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
     }

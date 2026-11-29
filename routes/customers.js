@@ -38,7 +38,8 @@ router.get('/:id', async (req, res) => {
 
 router.post('/', async (req, res) => {
   try {
-    const customer = new Customer(req.body);
+    const data = { ...req.body }; delete data.balance;   // the balance moves only through invoices and payments
+    const customer = new Customer(data);
     await customer.save();
     res.status(201).json(customer);
   } catch (err) { res.status(400).json({ error: err.message }); }
@@ -46,7 +47,11 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   try {
-    const customer = await Customer.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    // The form sends back the balance it was opened with; saving it would undo payments made since
+    const data = { ...req.body }; delete data.balance; delete data._id;
+    const customer = await Customer.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
+    if (!customer) return res.status(404).json({ error: 'Not found' });
     res.json(customer);
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
