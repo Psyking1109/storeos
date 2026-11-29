@@ -577,7 +577,7 @@ function amountInWords(n){
 
 // ── LINE STOCK WARNING (Task 4) ───────────────────────────────────────────────
 function lineStockWarning(item){
-  if(!item.product)return'';
+  if(!item.product||item.trackStock===false)return'';
   const p=prods.value.find(x=>x._id===item.product);
   if(!p)return'';
   const availBase=(p.stock||0)+(p.looseConversion>0?(p.looseStock||0)/p.looseConversion:0);
@@ -707,9 +707,12 @@ function openCommitDrillDoc(row){
   api('GET','/invoices/'+row.invoiceId).then(doc=>openInvDetail(doc)).catch(e=>alert(e.message));
 }
 
+// Inventory "Stock: All / Tracked / Not tracked" filter (client-side)
+const pTrackFilter=ref('');
+const prodsShown=computed(()=>pTrackFilter.value?prods.value.filter(p=>(p.trackStock!==false)===(pTrackFilter.value==='yes')):prods.value);
 const prodsByCategory=computed(()=>{
   const groups={};
-  for(const p of prods.value){
+  for(const p of prodsShown.value){
     const cat=p.category||'General';
     if(!groups[cat])groups[cat]={name:cat,items:[]};
     groups[cat].items.push(p);
@@ -719,11 +722,11 @@ const prodsByCategory=computed(()=>{
 
 // ── QUICK PRODUCT (create product without closing PO modal) ────────────────
 const mQuickProd=ref(false);
-function openQuickProd(){eProd.value={name:'',sku:'',category:'',brand:'',unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
+function openQuickProd(){eProd.value={name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
 async function saveQuickProd(){
   saving.value=true;mErr.value='';
   try{
-    const p=await api('POST','/products',eProd.value);
+    const p=await api('POST','/products',prodPayload());
     prods.value=[...prods.value,p].sort((a,b)=>a.name.localeCompare(b.name));
     mQuickProd.value=false;loadBrands();
     // Auto-add to PO search results
@@ -786,7 +789,7 @@ watch(nInv,(val)=>{if(showLivePreview.value)printInv.value=JSON.parse(JSON.strin
 function fPO(type){return{purchaseType:type||'local',supplier:'',supplierName:'',date:today,currency:'USD',exchangeRate:300,items:[],landingCosts:[],subtotalForeign:0,subtotal:0,taxAmount:0,landingCostTotal:0,total:0,paid:0,balance:0,paymentMode:'cash',updateStock:true,taxInclusive:false,notes:''};} 
 const nPO=ref(fPO());
 const tdate=computed(()=>new Date().toLocaleDateString('en-GB',{weekday:'long',year:'numeric',month:'long',day:'numeric'}));
-const lowStock=computed(()=>prods.value.filter(p=>p.stock<=p.minStock).length);
+const lowStock=computed(()=>prods.value.filter(p=>p.trackStock!==false&&p.stock<=p.minStock).length);
 const pendChq=computed(()=>chqs.value.filter(c=>c.status==='pending'&&new Date(c.dueDate)<=new Date(Date.now()+7*86400000)).length);
 const trialGrp=computed(()=>{const g={};for(const r of trial.value.rows||[]){if(!g[r.accountType])g[r.accountType]={type:r.accountType,rows:[]};g[r.accountType].rows.push(r);}return Object.values(g);});
 // Every payment must say exactly which account the money moves through
@@ -911,9 +914,15 @@ watch(pg,async p=>{
   if(p==='cosettings'){mErr.value='';coSettingsOk.value='';loadCoSettings();loadLedgerAccs();}
 });
 watch(ledV,()=>loadLed());
-function openProd(p){eProd.value=p?{...p,brand:p.brand||'',defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
+function openProd(p){eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
 function addProdLoc(){const unused=locs.value.filter(l=>!eProd.value.locationStock?.some(ls=>ls.location?.toString()===l._id.toString()));if(!unused.length){alert('All locations added');return;}const l=unused[0];if(!eProd.value.locationStock)eProd.value.locationStock=[];eProd.value.locationStock.push({location:l._id,locationName:l.name,stock:0});}
-async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,eProd.value);else await api('POST','/products',eProd.value);mProd.value=false;loadProds();loadBrands();}catch(e){mErr.value=e.message;}saving.value=false;}
+// Untracked items (services, labour…) carry no stock settings; an edit leaves the old stock number alone
+function prodPayload(){
+  const p={...eProd.value};delete p._wasUntracked;
+  if(p.trackStock===false){Object.assign(p,{minStock:0,allowLoose:false});if(p._id){delete p.stock;delete p.looseStock;delete p.locationStock;}else p.stock=0;}
+  return p;
+}
+async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,prodPayload());else await api('POST','/products',prodPayload());mProd.value=false;loadProds();loadBrands();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delProd(id){if(!confirm('Delete this product?'))return;try{await api('DELETE','/products/'+id);loadProds();}catch(e){alert(e.message);}}
 function openStk(p){const ls=(p.locationStock||[]).map(l=>({...l,orig:l.stock}));eStk.value={product:{...p},adj:0,locationStock:ls,newTotal:p.stock||0};mStk.value=true;}
 async function saveLocStk(){
@@ -1007,7 +1016,7 @@ function addProdToInv(p){
     }
   }
   nInv.value.items.push({
-    product:p._id,productName:p.name,sku:p.sku||'',qty:1,
+    product:p._id,productName:p.name,sku:p.sku||'',qty:1,trackStock:p.trackStock!==false,
     unit:p.unit||'pcs',unitPrice:p.sellingPrice||0,
     taxLines:dtl,taxAmount:0,lineSubtotal:0,lineTotal:0,
     allowLoose:p.allowLoose||false,looseMode:false,
@@ -1758,7 +1767,7 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,

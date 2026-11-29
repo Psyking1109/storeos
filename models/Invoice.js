@@ -16,6 +16,8 @@ const invoiceItemSchema = new mongoose.Schema({
   lineTotal:    { type: Number, default: 0 },
   location:     { type: mongoose.Schema.Types.ObjectId, ref: 'StoreLocation' },
   locationName: { type: String, default: '' },
+  // Copied from the product when the line is created; false = a service / item whose stock isn't counted
+  trackStock:   { type: Boolean, default: true },
   // ── Partial delivery tracking (Proforma/Invoice flow) ──
   deliveredQty: { type: Number, default: 0 },
   deliveries:   [{ qty: { type: Number, required: true }, date: { type: Date, default: Date.now } }],
@@ -86,6 +88,7 @@ invoiceSchema.pre('save', function(next) {
 
 // Per-line delivery status: 'not_delivered' | 'partial' | 'fully_delivered'
 invoiceSchema.methods.lineDeliveryStatus = function(item) {
+  if (item.trackStock === false) return 'fully_delivered';   // nothing physical to hand over
   const delivered = item.deliveredQty || 0;
   if (delivered <= 0) return 'not_delivered';
   if (delivered >= item.qty) return 'fully_delivered';
@@ -108,7 +111,7 @@ invoiceSchema.methods.toJSON = function() {
   if (obj.items) {
     obj.items = obj.items.map(item => ({
       ...item,
-      pendingQty: (item.qty || 0) - (item.deliveredQty || 0),
+      pendingQty: item.trackStock === false ? 0 : (item.qty || 0) - (item.deliveredQty || 0),
       returnableQty: (item.qty || 0) - (item.returnedQty || 0),
       lineDeliveryStatus: this.lineDeliveryStatus(item)
     }));

@@ -181,9 +181,16 @@ async function receivePayment(inv, p) {
   ]);
 }
 
+// Mark each line with its product's current "track stock" setting (false for services etc.)
+async function stampTrackStock(items) {
+  const ids = (items || []).filter(i => i.product).map(i => i.product);
+  const untracked = new Set((await Product.find({ _id: { $in: ids }, trackStock: false }, '_id')).map(p => String(p._id)));
+  for (const i of items || []) i.trackStock = !(i.product && untracked.has(String(i.product)));
+}
+
 // Undo stock deduction for qty of an invoice line (mirror of the sale-time logic)
 async function restoreStock(item, qty) {
-  if (!item.product || qty <= 0) return;
+  if (!item.product || qty <= 0 || item.trackStock === false) return;
   const prod = await Product.findById(item.product);
   if (!prod) return;
   if (item.looseMode && prod.allowLoose && prod.looseConversion > 0) {
@@ -255,6 +262,8 @@ router.post('/', createPermission, async (req, res) => {
       if (pe) return res.status(400).json({ error: pe });
     }
 
+    await stampTrackStock(data.items);
+
     // Calculate taxes/totals (same for all three document types — a quote still needs a price)
     const { subtotal, totalTax, businessTaxTotal, breakdown } = calcTaxes(data.items || [], data.taxInclusive);
     data.subtotal         = subtotal;
@@ -293,6 +302,11 @@ router.post('/', createPermission, async (req, res) => {
     // which is IDENTICAL to the app's pre-existing behavior.
     // ══════════════════════════════════════════════════════════════
     for (const item of data.items || []) {
+      if (item.trackStock === false) {   // nothing to hand over — never pending
+        item.deliveredQty = item.qty;
+        item.deliveries = [{ qty: item.qty, date: data.date || new Date() }];
+        continue;
+      }
       const requested = (item.deliveredQty !== undefined && item.deliveredQty !== null)
         ? Number(item.deliveredQty)
         : item.qty; // default: fully delivered now (preserves old behavior)
@@ -314,7 +328,7 @@ router.post('/', createPermission, async (req, res) => {
     // quantity moves stock; any pending (undelivered) portion is settled
     // later via POST /:id/deliver.
     for (const item of data.items||[]) {
-      if (!item.product) continue;
+      if (!item.product || item.trackStock === false) continue;
       const deliverNowQty = item.deliveredQty || 0;
       if (deliverNowQty <= 0) continue; // nothing physically left the store yet
       const prod = await Product.findById(item.product);
@@ -392,6 +406,8 @@ router.post('/:id/convert', requirePermission('proformas'), requirePermission('i
       unitPrice: i.unitPrice, taxLines: i.taxLines, location: i.location, locationName: i.locationName,
       deliveredQty: 0, deliveries: []
     }));
+    await stampTrackStock(items);
+    for (const i of items) if (i.trackStock === false) { i.deliveredQty = i.qty; i.deliveries = [{ qty: i.qty, date: source.date }]; }
 
     const { subtotal, totalTax, businessTaxTotal, breakdown } = calcTaxes(items, source.taxInclusive);
     const total = (source.taxInclusive
@@ -424,7 +440,7 @@ router.post('/:id/convert', requirePermission('proformas'), requirePermission('i
     });
     await invoice.save();
 
-    // No stock movement here — nothing has been delivered yet (deliveredQty is 0 on every line).
+    // No stock movement here — nothing has been delivered yet (deliveredQty is 0 on every tracked line).
     // Customer balance / ledger ARE recognized at this point (invoice raised = accrual recognized),
     // matching how a normal invoice would behave, per Section 2 of the design.
     if (invoice.customer && invoice.balance > 0) {
@@ -475,7 +491,7 @@ router.post('/:id/deliver', requirePermission('invoices', 'undelivered'), async 
       item.deliveries.push({ qty, date: deliveryDate });
 
       // Move physical stock now — the moment of truth for inventory.
-      if (item.product) {
+      if (item.product && item.trackStock !== false) {
         const prod = await Product.findById(item.product);
         if (prod) {
           if (item.looseMode && prod.allowLoose && prod.looseConversion > 0) {
@@ -561,14 +577,15 @@ router.post('/:id/return', requirePermission('invoices'), async (req, res) => {
 
       // Only goods that actually left the store can go back on the shelf
       const onHandOut = Math.max(0, (item.deliveredQty || 0) - (item.returnedQty || 0));
-      const restockQty = doRestock ? Math.min(qty, onHandOut) : 0;
+      const restockQty = doRestock && item.trackStock !== false ? Math.min(qty, onHandOut) : 0;
 
       creditItems.push({
         product: item.product, productName: item.productName, sku: item.sku,
         qty, unit: item.unit, unitPrice: item.unitPrice, looseMode: item.looseMode,
         taxLines: (item.taxLines || []).map(tl => ({ ...tl.toObject?.() ?? tl, amount: (tl.amount || 0) * ratio })),
         taxAmount: lineCustTax, customerTaxAmount: lineCustTax, lineSubtotal, lineTotal,
-        location: item.location, locationName: item.locationName, restockedQty: restockQty
+        location: item.location, locationName: item.locationName, restockedQty: restockQty,
+        trackStock: item.trackStock !== false
       });
 
       item.returnedQty = (item.returnedQty || 0) + qty;

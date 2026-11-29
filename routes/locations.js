@@ -28,7 +28,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
 router.get('/stock-report', requireAuth, async (req, res) => {
   try {
     const locations = await StoreLocation.find({ active: true });
-    const products  = await Product.find({ active: true });
+    const products  = await Product.find({ active: true, trackStock: { $ne: false } });
     const report = locations.map(loc => ({
       location: loc,
       items: products
@@ -49,6 +49,7 @@ router.patch('/stock-transfer', requireAuth, async (req, res) => {
     const { productId, fromLocationId, toLocationId, qty } = req.body;
     const product = await Product.findById(productId);
     if (!product) return res.status(404).json({ error: 'Product not found' });
+    if (product.trackStock === false) return res.status(400).json({ error: "Stock isn't tracked for this item" });
     const from = product.locationStock.find(l => l.location?.toString() === fromLocationId);
     if (!from || from.stock < qty) return res.status(400).json({ error: 'Insufficient stock at source location' });
     from.stock -= qty;

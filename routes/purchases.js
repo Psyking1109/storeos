@@ -398,6 +398,11 @@ router.delete('/:id/payment-stage/:stageId', async (req, res) => {
 });
 
 const plain = d => (d && d.toObject ? d.toObject() : { ...d });
+// Ids of products whose stock isn't tracked (services etc.) — they can be bought, but never move stock
+async function untrackedIds(ids) {
+  const list = await Product.find({ _id: { $in: ids.filter(Boolean) }, trackStock: false }, '_id');
+  return new Set(list.map(p => String(p._id)));
+}
 const lineName = (po, i) => (po.items[i] && po.items[i].productName) || `line ${i + 1}`;
 
 // POST record goods received (partial deliveries allowed). Body: { date, note, lines: [{ lineIndex, qty }] }
@@ -424,11 +429,14 @@ router.post('/:id/receipts', async (req, res) => {
       if (q > left + 1e-9) return res.status(400).json({ error: `${it.productName}: only ${+left.toFixed(4)} still to receive, you entered ${q}` });
     }
 
+    const untracked = await untrackedIds(lines.map(l => po.items[l.lineIndex].product));
     for (const l of lines) {
       const it = po.items[l.lineIndex];
       it.receivedQty = (it.receivedQty || 0) + l.qty;
       if (po.updateStock !== false && it.product)
-        await Product.findByIdAndUpdate(it.product, { $inc: { stock: l.qty }, $set: { costPrice: it.finalUnitCost || it.unitCost } });
+        await Product.findByIdAndUpdate(it.product, untracked.has(String(it.product))
+          ? { $set: { costPrice: it.finalUnitCost || it.unitCost } }
+          : { $inc: { stock: l.qty }, $set: { costPrice: it.finalUnitCost || it.unitCost } });
     }
     po.receipts.push({ date: req.body.date ? new Date(req.body.date) : new Date(), note: req.body.note || '', lines });
     po.markModified('items');
@@ -450,6 +458,7 @@ router.delete('/:id/receipts/:receiptId', async (req, res) => {
     if (po.updateStock !== false) {
       const take = {};
       for (const l of rc.lines) { const it = po.items[l.lineIndex]; if (it && it.product) take[it.product] = (take[it.product] || 0) + l.qty; }
+      for (const pid of await untrackedIds(Object.keys(take))) delete take[pid];
       for (const [pid, q] of Object.entries(take)) {
         const prod = await Product.findById(pid);
         if (prod && (prod.stock || 0) < q - 1e-9)
@@ -523,6 +532,7 @@ router.put('/:id', async (req, res) => {
       const delta = {};
       for (const it of oldItems) if (it.product) delta[it.product] = (delta[it.product] || 0) - (it.qty || 0);
       for (const it of items) if (it.product) delta[it.product] = (delta[it.product] || 0) + (it.qty || 0);
+      for (const pid of await untrackedIds(Object.keys(delta))) delete delta[pid];
       for (const [pid, d] of Object.entries(delta)) {
         if (d >= 0) continue;
         const prod = await Product.findById(pid);

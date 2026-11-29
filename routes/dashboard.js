@@ -18,7 +18,7 @@ router.get('/', requireAuth, async (req, res) => {
     const todaySales = await Invoice.aggregate([{ $match: { type: 'invoice', date: { $gte: today, $lt: tomorrow } } },{ $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 }, paid: { $sum: '$paid' } } }]);
     const monthSales = await Invoice.aggregate([{ $match: { type: 'invoice', date: { $gte: monthStart } } },{ $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }]);
 
-    const inventoryStats = await Product.aggregate([{ $match: { active: true } },{ $group: { _id: null, totalProducts: { $sum: 1 }, totalStock: { $sum: '$stock' }, lowStock: { $sum: { $cond: [{ $lte: ['$stock','$minStock'] }, 1, 0] } }, totalValue: { $sum: { $multiply: ['$stock','$costPrice'] } } } }]);
+    const inventoryStats = await Product.aggregate([{ $match: { active: true, trackStock: { $ne: false } } },{ $group: { _id: null, totalProducts: { $sum: 1 }, totalStock: { $sum: '$stock' }, lowStock: { $sum: { $cond: [{ $lte: ['$stock','$minStock'] }, 1, 0] } }, totalValue: { $sum: { $multiply: ['$stock','$costPrice'] } } } }]);
     const outstanding    = await Invoice.aggregate([{ $match: { type: 'invoice', balance: { $gt: 0 } } },{ $group: { _id: null, total: { $sum: '$balance' }, count: { $sum: 1 } } }]);
     const outstandingPO  = await Purchase.aggregate([{ $match: { balance: { $gt: 0 } } },{ $group: { _id: null, total: { $sum: '$balance' }, count: { $sum: 1 } } }]);
 

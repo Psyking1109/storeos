@@ -31,7 +31,10 @@ const productSchema = new mongoose.Schema({
   minStock:         { type: Number, default: 0 },
   defaultTaxCodes:  [{ type: String }],
   description:      { type: String, default: '' },
-  active:           { type: Boolean, default: true }
+  active:           { type: Boolean, default: true },
+  // false = services, labour, delivery etc.: stock is never counted, moved or warned about.
+  // Raw queries/aggregates don't apply defaults — always filter with trackStock: { $ne: false }.
+  trackStock:       { type: Boolean, default: true }
 }, { timestamps: true });
 
 productSchema.index({ name: 1 });

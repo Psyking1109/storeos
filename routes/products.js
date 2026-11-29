@@ -79,6 +79,11 @@ router.get('/commitments-summary', requireAuth, async (req, res) => {
       { $group: { _id: '$product', onOrder: { $sum: '$left' } } }
     ]);
 
+    // Untracked items (services etc.) have no stock commitments
+    const untracked = new Set((await Product.find({ trackStock: false }, '_id')).map(p => String(p._id)));
+    for (const agg of [proformaAgg, invoicedAgg, onOrderAgg])
+      for (let i = agg.length - 1; i >= 0; i--) if (agg[i]._id && untracked.has(String(agg[i]._id))) agg.splice(i, 1);
+
     const summary = {};
     const row0 = () => ({ proforma: 0, invoicedUndelivered: 0, onOrder: 0 });
     for (const row of proformaAgg) {
@@ -112,6 +117,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 router.post('/', requireAuth, requirePermission('inventory', 'purchases'), async (req, res) => {
   try {
     if (typeof req.body.brand === 'string') req.body.brand = req.body.brand.trim();
+    if (req.body.trackStock === false) Object.assign(req.body, { stock: 0, looseStock: 0, locationStock: [], minStock: 0, allowLoose: false });
     const product = new Product(req.body);
     await product.save();
     res.status(201).json(product);
@@ -122,6 +128,12 @@ router.put('/:id', requireAuth, requirePermission('inventory'), async (req, res)
   try {
     const data = req.body;
     if (typeof data.brand === 'string') data.brand = data.brand.trim();
+    // Untracked: keep the old stock numbers untouched (ignored while untracked, shown again if switched back)
+    if (data.trackStock === false) { delete data.stock; delete data.looseStock; delete data.locationStock; }
+    // Stock adjustments (body without trackStock) aren't allowed on an untracked item
+    else if (data.trackStock === undefined && ['stock', 'looseStock', 'locationStock'].some(k => k in data)
+      && await Product.exists({ _id: req.params.id, trackStock: false }))
+      return res.status(400).json({ error: "Stock isn't tracked for this item" });
     // Resolve location names for locationStock
     if (data.locationStock && data.locationStock.length > 0) {
       for (const ls of data.locationStock) {
@@ -144,6 +156,7 @@ router.patch('/:id/stock', requireAuth, async (req, res) => {
     const { adjustment } = req.body;
     const product = await Product.findById(req.params.id);
     if (!product) return res.status(404).json({ error: 'Not found' });
+    if (product.trackStock === false) return res.status(400).json({ error: "Stock isn't tracked for this item" });
     product.stock += Number(adjustment);
     await product.save();
     res.json(product);
@@ -215,6 +228,7 @@ router.get('/:id/commitments', requireAuth, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
     const Invoice = require('../models/Invoice');
+    if (await Product.exists({ _id: req.params.id, trackStock: false })) return res.json({ proforma: [], invoiced: [], onOrder: [] });
 
     // Open proformas for this product (not yet converted)
     const openDocs = await Invoice.find({
