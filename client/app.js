@@ -27,7 +27,7 @@ async function login(){
   try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:lf.value.u,password:lf.value.p})});
     const data=await r.json();if(!r.ok){lerr.value=data.error||'Login failed';lding.value=false;return;}
     tok.value=data.token;me.value=data.user;localStorage.setItem('sos_tok',data.token);localStorage.setItem('sos_me',JSON.stringify(data.user));
-    lf.value={u:'',p:''};pg.value=canPage('dash')?'dash':firstPage();if(perm('dashboard'))loadDash();loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadCoSettings();
+    lf.value={u:'',p:''};pg.value=canPage('dash')?'dash':firstPage();if(perm('dashboard'))loadDash();loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadBrands();loadCoSettings();
   }catch(e){lerr.value='Connection error. Is the server running?';}
   lding.value=false;
 }
@@ -670,7 +670,7 @@ function doPrint(){
 const mCat=ref(false);
 const eCat=ref({});
 const savedCats=ref([]);
-const pCatFilter=ref('');
+const pCatFilter=ref('');const pBrandFilter=ref('');const brandList=ref([]);
 async function loadSavedCats(){try{savedCats.value=await api('GET','/categories');}catch(e){}}
 async function saveCat(){
   try{
@@ -719,13 +719,13 @@ const prodsByCategory=computed(()=>{
 
 // ── QUICK PRODUCT (create product without closing PO modal) ────────────────
 const mQuickProd=ref(false);
-function openQuickProd(){eProd.value={name:'',sku:'',category:'',unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
+function openQuickProd(){eProd.value={name:'',sku:'',category:'',brand:'',unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
 async function saveQuickProd(){
   saving.value=true;mErr.value='';
   try{
     const p=await api('POST','/products',eProd.value);
     prods.value=[...prods.value,p].sort((a,b)=>a.name.localeCompare(b.name));
-    mQuickProd.value=false;
+    mQuickProd.value=false;loadBrands();
     // Auto-add to PO search results
     poSrchRes.value=[p,...poSrchRes.value];
   }catch(e){mErr.value=e.message;}
@@ -808,8 +808,9 @@ const bs=s=>({pending:'bpend',partial:'bpart',paid:'bpaid',overdue:'bover',draft
 const chqSC=s=>({pending:'bpend',deposited:'bpart',cleared:'bpaid',bounced:'bover',cancelled:'bdrft',endorsed:'bpart'}[s]||'bdrft');
 const chqDue=c=>['pending','deposited'].includes(c.status)&&new Date(c.dueDate)<=new Date(Date.now()+3*86400000);
 async function loadDash(){try{dash.value=await api('GET','/dashboard');}catch(e){}}
-async function loadProds(){try{prods.value=await api('GET','/products?search='+encodeURIComponent(psrch.value||'')+'&category='+encodeURIComponent(pCatFilter.value||''));loadCommitSummary();}catch(e){}}
+async function loadProds(){try{prods.value=await api('GET','/products?search='+encodeURIComponent(psrch.value||'')+'&category='+encodeURIComponent(pCatFilter.value||'')+'&brand='+encodeURIComponent(pBrandFilter.value||''));loadCommitSummary();}catch(e){}}
 async function loadCats(){try{cats.value=await api('GET','/products/meta/categories');}catch(e){}}
+async function loadBrands(){try{brandList.value=await api('GET','/products/meta/brands');}catch(e){}}
 async function loadTxRates(){try{txRates.value=await api('GET','/tax');}catch(e){}}
 async function loadAllTxRates(){try{allTxRates.value=await api('GET','/tax/all');}catch(e){}}
 async function loadInvs(){
@@ -885,7 +886,7 @@ async function loadStmt(){try{const q='from='+stmtFr.value+'&to='+stmtTo.value;c
 watch(pg,async p=>{
   if(!canPage(p)){pg.value=firstPage();return;}   // switched off in Users: never show the page
   if(p==='dash')loadDash();
-  if(p==='stk'){loadProds();loadCats();loadSavedCats();loadTxRates();loadLocs();}
+  if(p==='stk'){loadProds();loadCats();loadBrands();loadSavedCats();loadTxRates();loadLocs();}
   if(p==='cat'){loadSavedCats();}
   if(p==='inv'){docTypeFilt.value='invoice';loadInvs();loadCusts();loadTxRates();}
   if(p==='pro'){docTypeFilt.value='proforma';loadInvs();loadCusts();loadTxRates();}
@@ -910,9 +911,9 @@ watch(pg,async p=>{
   if(p==='cosettings'){mErr.value='';coSettingsOk.value='';loadCoSettings();loadLedgerAccs();}
 });
 watch(ledV,()=>loadLed());
-function openProd(p){eProd.value=p?{...p,defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
+function openProd(p){eProd.value=p?{...p,brand:p.brand||'',defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
 function addProdLoc(){const unused=locs.value.filter(l=>!eProd.value.locationStock?.some(ls=>ls.location?.toString()===l._id.toString()));if(!unused.length){alert('All locations added');return;}const l=unused[0];if(!eProd.value.locationStock)eProd.value.locationStock=[];eProd.value.locationStock.push({location:l._id,locationName:l.name,stock:0});}
-async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,eProd.value);else await api('POST','/products',eProd.value);mProd.value=false;loadProds();}catch(e){mErr.value=e.message;}saving.value=false;}
+async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,eProd.value);else await api('POST','/products',eProd.value);mProd.value=false;loadProds();loadBrands();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delProd(id){if(!confirm('Delete this product?'))return;try{await api('DELETE','/products/'+id);loadProds();}catch(e){alert(e.message);}}
 function openStk(p){const ls=(p.locationStock||[]).map(l=>({...l,orig:l.stock}));eStk.value={product:{...p},adj:0,locationStock:ls,newTotal:p.stock||0};mStk.value=true;}
 async function saveLocStk(){
@@ -1735,7 +1736,7 @@ function openReconForAccount(acc){
   loadReconSummary();
 }
 
-onMounted(()=>{if(tok.value){refreshMe().then(()=>{if(perm('dashboard'))loadDash();});loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadCoSettings();}});
+onMounted(()=>{if(tok.value){refreshMe().then(()=>{if(perm('dashboard'))loadDash();});loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadBrands();loadCoSettings();}});
 return{tok,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
@@ -1757,7 +1758,7 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,

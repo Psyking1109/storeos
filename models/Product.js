@@ -11,6 +11,7 @@ const productSchema = new mongoose.Schema({
   name:             { type: String, required: true, trim: true },
   sku:              { type: String, unique: true, sparse: true, trim: true },
   category:         { type: String, default: 'General', trim: true },
+  brand:            { type: String, default: '', trim: true },   // optional
   unit:             { type: String, default: 'pcs' },       // base unit e.g. "bag"
 
   // Loose selling config
@@ -35,6 +36,7 @@ const productSchema = new mongoose.Schema({
 
 productSchema.index({ name: 1 });
 productSchema.index({ category: 1, active: 1 });
+productSchema.index({ brand: 1 });
 
 // Calculate looseSellingPrice if not set
 productSchema.pre('save', function(next) {

@@ -303,13 +303,17 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <option value="">All Categories</option>
         <option v-for="c in savedCats" :key="c._id" :value="c.name">{{c.name}}</option>
       </select>
+      <select v-model="pBrandFilter" @change="loadProds" class="fc" style="width:130px">
+        <option value="">All brands</option>
+        <option v-for="b in brandList" :key="b" :value="b">{{b}}</option>
+      </select>
       <button v-if="perm('categories')" class="btn btn-b btn-sm" @click="pg='cat'">Categories</button>
       <button class="btn btn-p" @click="openProd()">+ New Product</button>
     </div>
   </div>
   <div class="content">
     <!-- Group by category when no search/filter active -->
-    <template v-if="!psrch&&!pCatFilter">
+    <template v-if="!psrch&&!pCatFilter&&!pBrandFilter">
       <template v-for="cat in prodsByCategory" :key="cat.name">
         <div style="display:flex;align-items:center;gap:10px;margin:10px 0 6px;padding:0 4px">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--tx2)">{{cat.name}}</div>
@@ -320,7 +324,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <thead><tr><th>Name / SKU</th><th>Unit</th><th>Loose</th><th style="text-align:right">Cost</th><th style="text-align:right">Price</th><th>Taxes</th><th>Stock</th><th style="text-align:right">Available</th><th style="text-align:right">Proforma</th><th style="text-align:right">On order</th><th style="text-align:right">Invoiced–Undelivered</th><th style="text-align:right">Value</th><th></th></tr></thead>
           <tbody>
             <tr v-for="p in cat.items" :key="p._id">
-              <td><div style="font-weight:600;color:var(--txt)">{{p.name}}</div><div class="mn cm" style="font-size:10px">{{p.sku||'—'}}</div></td>
+              <td><div style="font-weight:600;color:var(--txt)">{{p.name}}</div><div class="mn cm" style="font-size:10px">{{p.brand?p.brand+' · ':''}}{{p.sku||'—'}}</div></td>
               <td class="mn">{{p.unit}}</td>
               <td style="font-size:11px;color:var(--tx3)">
                 <span v-if="p.allowLoose" style="color:var(--grn)">✓ {{p.looseConversion}}{{p.looseUnit}}</span>
@@ -349,7 +353,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <thead><tr><th>Name / SKU</th><th>Category</th><th>Unit</th><th style="text-align:right">Cost</th><th style="text-align:right">Price</th><th>Stock</th><th style="text-align:right">Available</th><th style="text-align:right">Proforma</th><th style="text-align:right">On order</th><th style="text-align:right">Invoiced–Undelivered</th><th style="text-align:right">Value</th><th></th></tr></thead>
         <tbody>
           <tr v-for="p in prods" :key="p._id">
-            <td><div style="font-weight:600;color:var(--txt)">{{p.name}}</div><div class="mn cm" style="font-size:10px">{{p.sku||'—'}}</div></td>
+            <td><div style="font-weight:600;color:var(--txt)">{{p.name}}</div><div class="mn cm" style="font-size:10px">{{p.brand?p.brand+' · ':''}}{{p.sku||'—'}}</div></td>
             <td style="font-size:12px;color:var(--tx2)">{{p.category}}</td>
             <td class="mn">{{p.unit}}</td>
             <td class="mn" style="text-align:right">{{f(p.costPrice)}}</td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
@@ -1859,6 +1863,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 <!-- ═══════════════════════ MODALS ═══════════════════════ -->
 
 <!-- PRODUCT MODAL -->
+<datalist id="brandOpts"><option v-for="b in brandList" :key="b" :value="b"></option></datalist>
 <div class="mo" v-if="mProd" @click.self="mProd=false">
   <div class="md md-lg"><div class="mh"><h3>{{eProd._id?'Edit Product':'New Product'}}</h3><button class="xbtn" @click="mProd=false">×</button></div>
     <div class="mb">
@@ -1868,7 +1873,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div class="fr"><div class="fl"><label>Product Name *</label><input v-model="eProd.name" class="fc" placeholder="e.g. Pigment Blue"/></div><div class="fl"><label>SKU / Code</label><input v-model="eProd.sku" class="fc" placeholder="e.g. PB-001"/></div></div>
 
         <!-- Category (dropdown from saved + quick create) + Unit + Min Stock -->
-        <div class="fr" style="grid-template-columns:1fr auto 1fr 1fr">
+        <div class="fr" style="grid-template-columns:1fr auto 1fr 1fr 1fr">
           <div class="fl"><label>Category</label>
             <select v-model="eProd.category" class="fc">
               <option value="">— Select —</option>
@@ -1876,6 +1881,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             </select>
           </div>
           <div class="fl" style="padding-top:20px"><button class="btn btn-b btn-sm" @click="mCat=true" title="Create new category">+ Cat</button></div>
+          <div class="fl"><label>Brand <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.brand" class="fc" list="brandOpts" placeholder="Pick or type"/></div>
           <div class="fl"><label>Base Unit <span style="font-size:10px;color:var(--tx3)">(full unit)</span></label><input v-model="eProd.unit" class="fc" placeholder="bag, box, pcs"/></div>
           <div class="fl"><label>Min Stock Alert</label><input v-model="eProd.minStock" type="number" class="fc" placeholder="0" @blur="eProd.minStock=+eProd.minStock||0"/></div>
         </div>
@@ -1948,7 +1954,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div class="al al-i" style="margin-bottom:10px;font-size:12px">Product will be saved and automatically available in the purchase form.</div>
       <div class="fg">
         <div class="fr"><div class="fl"><label>Product Name *</label><input v-model="eProd.name" class="fc" placeholder="e.g. Pigment Blue 25kg"/></div><div class="fl"><label>SKU / Code</label><input v-model="eProd.sku" class="fc" placeholder="e.g. PB-001"/></div></div>
-        <div class="fr" style="grid-template-columns:1fr auto 1fr 1fr">
+        <div class="fr" style="grid-template-columns:1fr auto 1fr 1fr 1fr">
           <div class="fl"><label>Category</label>
             <select v-model="eProd.category" class="fc">
               <option value="">— Select —</option>
@@ -1956,6 +1962,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             </select>
           </div>
           <div class="fl" style="padding-top:20px"><button class="btn btn-b btn-sm" @click="mCat=true;eCat={}">+ Cat</button></div>
+          <div class="fl"><label>Brand <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.brand" class="fc" list="brandOpts" placeholder="Pick or type"/></div>
           <div class="fl"><label>Base Unit</label><input v-model="eProd.unit" class="fc" placeholder="bag, pcs, box"/></div>
           <div class="fl"><label>Min Stock Alert</label><input v-model="eProd.minStock" type="number" class="fc" placeholder="0" @blur="eProd.minStock=+eProd.minStock||0"/></div>
         </div>
@@ -2747,7 +2754,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div v-else-if="iSrchRes.length" class="srd" style="margin-bottom:7px;max-height:280px;overflow-y:auto">
         <div v-for="p in iSrchRes" :key="p._id" @click="addProdToInv(p)" class="sri" style="cursor:pointer">
           <div style="flex:1;min-width:0">
-            <div style="font-weight:500;color:var(--txt)">{{p.name}}</div>
+            <div style="font-weight:500;color:var(--txt)">{{p.name}}<span v-if="p.brand" style="font-weight:400;font-size:11px;color:var(--tx3)"> · {{p.brand}}</span></div>
             <div style="font-size:10px;color:var(--tx3)">
               <span v-if="p.sku">SKU: {{p.sku}}</span>
               <span v-if="p.allowLoose" style="margin-left:6px;color:var(--acc)">Loose available</span>
@@ -2879,7 +2886,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <button class="btn btn-o" @click="nPO.items.push({product:null,productName:'',sku:'',qty:1,unit:'pcs',unitCostForeign:0,unitCost:0,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0})">+ Manual Line</button>
       </div>
       <div v-if="poSrchRes.length" class="srd" style="margin-bottom:7px">
-        <div v-for="p in poSrchRes" :key="p._id" @click="addProdToPO(p)" class="sri"><span style="color:var(--txt)">{{p.name}}</span><span class="mn cm" style="font-size:10px">Cost: {{f(p.costPrice)}}</span></div>
+        <div v-for="p in poSrchRes" :key="p._id" @click="addProdToPO(p)" class="sri"><span style="color:var(--txt)">{{p.name}}<span v-if="p.brand" style="font-size:11px;color:var(--tx3)"> · {{p.brand}}</span></span><span class="mn cm" style="font-size:10px">Cost: {{f(p.costPrice)}}</span></div>
       </div>
       <div style="overflow-x:auto">
         <table class="itbl">
@@ -3157,7 +3164,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             </div>
             <div v-if="poDetSrchRes.length" style="background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);overflow:hidden;margin-bottom:4px">
               <div v-for="p in poDetSrchRes" :key="p._id" @click="poDetAddItem(p)" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--brd);font-size:12px;color:var(--txt)" class="hover-row">
-                <strong>{{p.name}}</strong> <span style="color:var(--tx3)">{{p.sku}}</span> <span style="float:right;font-family:var(--fm)">{{f(p.costPrice)}}</span>
+                <strong>{{p.name}}</strong> <span v-if="p.brand" style="color:var(--tx3)">· {{p.brand}}</span> <span style="color:var(--tx3)">{{p.sku}}</span> <span style="float:right;font-family:var(--fm)">{{f(p.costPrice)}}</span>
               </div>
             </div>
           </div>

@@ -6,17 +6,19 @@ const { requireAuth, requirePermission } = require('../middleware/auth');
 
 router.get('/', requireAuth, async (req, res) => {
   try {
-    const { search, category, active } = req.query;
+    const { search, category, brand, active } = req.query;
     let query = {};
     if (active !== 'all' && !search) query.active = true;  // when searching, show all products
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
         { sku:  { $regex: search, $options: 'i' } },
-        { barcode: { $regex: search, $options: 'i' } }
+        { barcode: { $regex: search, $options: 'i' } },
+        { brand: { $regex: search, $options: 'i' } }
       ];
     }
     if (category) query.category = category;
+    if (brand) query.brand = { $regex: '^' + brand.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', $options: 'i' };
     // Typeahead callers pass ?limit=12; the Inventory page lists every match.
     const limit = Math.max(0, parseInt(req.query.limit, 10) || 0);
     const q = Product.find(query).sort({ name: 1 });
@@ -28,6 +30,18 @@ router.get('/', requireAuth, async (req, res) => {
 router.get('/meta/categories', requireAuth, async (req, res) => {
   try { res.json(await Product.distinct('category')); }
   catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.get('/meta/brands', requireAuth, async (req, res) => {
+  try {
+    // One entry per brand, ignoring case ("ACME" and "Acme" are the same brand)
+    const seen = new Map();
+    for (const b of await Product.distinct('brand')) {
+      const name = (b || '').trim();
+      if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+    }
+    res.json([...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })));
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ══════════════════════════════════════════════════════════════════
@@ -97,6 +111,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 
 router.post('/', requireAuth, requirePermission('inventory', 'purchases'), async (req, res) => {
   try {
+    if (typeof req.body.brand === 'string') req.body.brand = req.body.brand.trim();
     const product = new Product(req.body);
     await product.save();
     res.status(201).json(product);
@@ -106,6 +121,7 @@ router.post('/', requireAuth, requirePermission('inventory', 'purchases'), async
 router.put('/:id', requireAuth, requirePermission('inventory'), async (req, res) => {
   try {
     const data = req.body;
+    if (typeof data.brand === 'string') data.brand = data.brand.trim();
     // Resolve location names for locationStock
     if (data.locationStock && data.locationStock.length > 0) {
       for (const ls of data.locationStock) {
