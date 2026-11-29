@@ -313,6 +313,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <option value="no">Not tracked</option>
       </select>
       <button v-if="perm('categories')" class="btn btn-b btn-sm" @click="pg='cat'">Categories</button>
+      <button class="btn btn-o btn-sm" @click="openStockSheet">🖨 Print stock sheet</button>
       <button class="btn btn-p" @click="openProd()">+ New Product</button>
     </div>
   </div>
@@ -1965,6 +1966,25 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       </div>
     </div>
     <div class="mf"><button class="btn btn-o" @click="mProd=false">Cancel</button><button class="btn btn-p" @click="saveProd" :disabled="saving">{{saving?'Saving...':'Save Product'}}</button></div>
+  </div>
+</div>
+
+<!-- STOCK SHEET CHOOSER -->
+<div class="mo" v-if="mStockSheet" @click.self="mStockSheet=false">
+  <div class="md" style="max-width:440px"><div class="mh"><h3>🖨 Stock sheet</h3><button class="xbtn" @click="mStockSheet=false">×</button></div>
+    <div class="mb"><div class="fg">
+      <div class="fr">
+        <div class="fl"><label>Category</label><select v-model="ssOpt.category" class="fc"><option value="">All</option><option v-for="c in savedCats" :key="c._id" :value="c.name">{{c.name}}</option></select></div>
+        <div class="fl"><label>Brand</label><select v-model="ssOpt.brand" class="fc"><option value="">All</option><option v-for="b in brandList" :key="b" :value="b">{{b}}</option></select></div>
+      </div>
+      <div class="fl"><label>Sort</label><select v-model="ssOpt.sort" class="fc"><option value="cat">By category, then name</option><option value="name">By name</option><option value="brand">By brand</option></select></div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="ssOpt.trackedOnly"/> Tracked items only</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="ssOpt.inactive"/> Include inactive products</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="ssOpt.counted"/> Add blank "Counted" column</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="ssOpt.notes"/> Add blank "Notes" column</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="ssOpt.showCost"/> Show cost value <span style="font-size:11px;color:var(--tx3)">(leave off if handing to staff)</span></label>
+    </div></div>
+    <div class="mf"><button class="btn btn-o" @click="downloadStockSheetCsv" :disabled="ssBusy">Download CSV</button><button class="btn btn-p" @click="printStockSheet" :disabled="ssBusy">{{ssBusy?'Loading...':'Print / Save PDF'}}</button></div>
   </div>
 </div>
 

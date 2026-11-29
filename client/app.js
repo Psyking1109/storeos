@@ -520,32 +520,124 @@ async function openTbAccount(r,to){
 const tbCanOpen=x=>!!x.sourceId&&['invoice','purchase'].includes(x.sourceType);
 const tbEsc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const tbDrCr=b=>b>0.004?'Dr':b<-0.004?'Cr':'';
+// ── SHARED PRINT / CSV HELPERS ───────────────────────────────────────────────
+// Every report prints through this popup: Close + Print / Save PDF bar, A4, table headers repeat per page.
+function openPrintWindow(title,bodyHtml,opts){
+  const o=opts||{};
+  const w=window.open('','storeosPrint','width=900,height=1000');
+  if(!w){alert('Please allow popups for this site to print.');return;}
+  w.document.write('<!doctype html><html><head><title>'+tbEsc(title)+'</title><style>body{margin:0;font-family:Arial,sans-serif;background:#f5f5f5}'+
+    '.bar{position:sticky;top:0;display:flex;gap:8px;justify-content:flex-end;padding:12px;background:#fff;border-bottom:1px solid #ddd}'+
+    '.bar button{padding:8px 18px;border-radius:6px;border:none;cursor:pointer;font-size:14px;font-weight:600}.pr{background:#204d4a;color:#fff}.cl{background:#eee;color:#333}'+
+    'thead{display:table-header-group}tfoot{display:table-footer-group}tr{page-break-inside:avoid}'+
+    '@page{size:A4'+(o.landscape?' landscape':'')+';margin:12mm}'+
+    '@media print{.bar{display:none}body{background:#fff}.sheet{padding:0!important}}</style></head><body><div class="bar"><button class="cl" onclick="window.close()">Close</button><button class="pr" onclick="window.print()">Print / Save PDF</button></div>'+
+    '<div class="sheet" style="padding:20px;background:#fff">'+bodyHtml+'</div></body></html>');
+  w.document.close();
+}
+// Standard report header: logo (if set in Company settings), title in teal, company · subtitle, printed time
+function printHeader(title,subtitle){
+  const c=coSettings.value||{};
+  const logo=c.logoData&&/^data:image\//.test(c.logoData)&&invoiceLayout.value.logoShow!==false?'<img src="'+tbEsc(c.logoData)+'" style="max-height:48px;max-width:160px;float:right;margin-left:12px">':'';
+  const sub=[c.companyName,subtitle].filter(Boolean).map(tbEsc).join(' · ');
+  return logo+'<h2 style="margin:0 0 4px;color:#204d4a">'+tbEsc(title)+'</h2><div style="color:#555;margin-bottom:2px">'+sub+'</div>'+
+    '<div style="color:#999;font-size:11px;margin-bottom:14px">Printed '+tbEsc(new Date().toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))+'</div><div style="clear:both"></div>';
+}
+// Shared table cell styles for printed reports
+const PR_TD='padding:5px 8px;border-bottom:1px solid #ddd';const PR_TDR=PR_TD+';text-align:right;font-variant-numeric:tabular-nums';
+const prTh=(h,right)=>'<th style="padding:6px 8px;text-align:'+(right?'right':'left')+'">'+h+'</th>';
+const prHeadRow=cols=>'<thead><tr style="background:#204d4a;color:#fff">'+cols.map(c=>Array.isArray(c)?prTh(c[0],c[1]):prTh(c)).join('')+'</tr></thead>';
+// rows: arrays of cells; numbers are written with 2 decimals. Excel-friendly (BOM + CRLF).
+const csvNum=x=>(Math.round((x||0)*100)/100).toFixed(2);
+function downloadCsv(filename,rows){
+  const q=v=>typeof v==='number'?csvNum(v):'"'+String(v??'').replace(/"/g,'""')+'"';
+  const url=URL.createObjectURL(new Blob(['﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function printTrialBalance(){
   const t=trialBalance.value;const rows=t.accounts||[];
-  const td='padding:5px 8px;border-bottom:1px solid #ddd';const tdr=td+';text-align:right;font-variant-numeric:tabular-nums';
-  const html='<h2 style="margin:0 0 4px;color:#204d4a">Trial Balance</h2><div style="color:#555;margin-bottom:14px">'+tbEsc(coSettings.value?.companyName||'')+' · as at '+tbEsc(fd(tbTo.value||new Date()))+'</div>'+
-    '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#204d4a;color:#fff">'+
-    ['Account','Type','Debit','Credit','Balance'].map((h,i)=>'<th style="padding:6px 8px;text-align:'+(i>1?'right':'left')+'">'+h+'</th>').join('')+'</tr></thead><tbody>'+
+  const td=PR_TD;const tdr=PR_TDR;
+  const html=printHeader('Trial Balance','as at '+fd(tbTo.value||new Date()))+
+    '<table style="width:100%;border-collapse:collapse;font-size:13px">'+prHeadRow(['Account','Type',['Debit',1],['Credit',1],['Balance',1]])+'<tbody>'+
     rows.map(r=>'<tr><td style="'+td+'">'+tbEsc(r.account)+'</td><td style="'+td+'">'+tbEsc(r.type)+'</td><td style="'+tdr+'">'+(r.balanceDr?f(r.balanceDr):'')+'</td><td style="'+tdr+'">'+(r.balanceCr?f(r.balanceCr):'')+'</td><td style="'+tdr+'">'+f(Math.abs(r.balance||0))+' '+tbDrCr(r.balance)+'</td></tr>').join('')+
     '</tbody><tfoot><tr style="font-weight:700"><td style="'+td+'" colspan="2">Totals</td><td style="'+tdr+'">'+f(t.totalDr||0)+'</td><td style="'+tdr+'">'+f(t.totalCr||0)+'</td><td style="'+td+'"></td></tr></tfoot></table>'+
     '<div style="margin-top:12px;font-weight:700;color:'+(t.balanced?'#1b7a4b':'#b42318')+'">'+(t.balanced?'Balanced':'Out of balance by '+f(Math.abs((t.totalDr||0)-(t.totalCr||0))))+'</div>';
-  const w=window.open('','tbPrint','width=900,height=1000');
-  if(!w){alert('Please allow popups for this site to print.');return;}
-  w.document.write('<!doctype html><html><head><title>Trial Balance</title><style>body{margin:0;font-family:Arial,sans-serif;background:#f5f5f5}'+
-    '.bar{position:sticky;top:0;display:flex;gap:8px;justify-content:flex-end;padding:12px;background:#fff;border-bottom:1px solid #ddd}'+
-    '.bar button{padding:8px 18px;border-radius:6px;border:none;cursor:pointer;font-size:14px;font-weight:600}.pr{background:#204d4a;color:#fff}.cl{background:#eee;color:#333}'+
-    '@media print{.bar{display:none}body{background:#fff}}</style></head><body><div class="bar"><button class="cl" onclick="window.close()">Close</button><button class="pr" onclick="window.print()">Print / Save PDF</button></div>'+
-    '<div style="padding:20px;background:#fff">'+html+'</div></body></html>');
-  w.document.close();
+  openPrintWindow('Trial Balance',html);
 }
 function downloadTbCsv(){
-  const t=trialBalance.value;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const num=x=>(Math.round((x||0)*100)/100).toFixed(2);
-  const lines=[['Account','Type','Debit','Credit','Balance','Dr/Cr'].map(q).join(',')];
-  for(const r of (t.accounts||[]))lines.push([q(r.account),q(r.type),num(r.balanceDr),num(r.balanceCr),num(Math.abs(r.balance||0)),q(tbDrCr(r.balance))].join(','));
-  lines.push([q('Totals'),q(''),num(t.totalDr),num(t.totalCr),'',q('')].join(','));
-  const url=URL.createObjectURL(new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
-  const a=document.createElement('a');a.href=url;a.download='trial-balance-'+(tbTo.value||today)+'.csv';document.body.appendChild(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const t=trialBalance.value;
+  const rows=[['Account','Type','Debit','Credit','Balance','Dr/Cr']];
+  for(const r of (t.accounts||[]))rows.push([r.account,r.type,r.balanceDr||0,r.balanceCr||0,Math.abs(r.balance||0),tbDrCr(r.balance)]);
+  rows.push(['Totals','',t.totalDr||0,t.totalCr||0,'','']);
+  downloadCsv('trial-balance-'+(tbTo.value||today)+'.csv',rows);
+}
+
+// ── INVENTORY STOCK SHEET (print / CSV) ──────────────────────────────────────
+const mStockSheet=ref(false);
+const ssOpt=ref({category:'',brand:'',trackedOnly:true,inactive:false,sort:'cat',counted:true,notes:false,showCost:false});
+const ssBusy=ref(false);
+function openStockSheet(){ssOpt.value={...ssOpt.value,category:pCatFilter.value||'',brand:pBrandFilter.value||''};mStockSheet.value=true;}
+// "In stock" = what is physically on the shelf (same as the Inventory Stock column)
+const ssInStock=p=>p.trackStock===false?'Not tracked':(p.stock||0)+(p.allowLoose&&p.looseStock>0?' '+(p.unit||'')+' + '+p.looseStock+' '+(p.looseUnit||''):'');
+async function stockSheetData(){
+  const o=ssOpt.value;
+  // Always the full list from the server (no limit), never the possibly-filtered Inventory page list
+  let list=await api('GET','/products?category='+encodeURIComponent(o.category)+'&brand='+encodeURIComponent(o.brand)+(o.inactive?'&active=all':''));
+  if(o.trackedOnly)list=list.filter(p=>p.trackStock!==false);
+  const by={name:(a,b)=>a.name.localeCompare(b.name),
+    brand:(a,b)=>(a.brand||'￿').localeCompare(b.brand||'￿')||a.name.localeCompare(b.name),
+    cat:(a,b)=>(a.category||'General').localeCompare(b.category||'General')||a.name.localeCompare(b.name)};
+  return list.sort(by[o.sort]||by.cat);
+}
+function ssFilterText(){const o=ssOpt.value;return 'Category: '+(o.category||'All')+' · Brand: '+(o.brand||'All')+(o.inactive?' · incl. inactive':'');}
+const ssValue=p=>p.trackStock===false?0:((p.stock||0)+(p.allowLoose&&p.looseConversion>0?(p.looseStock||0)/p.looseConversion:0))*(p.costPrice||0);
+async function printStockSheet(){
+  ssBusy.value=true;
+  try{
+    const o=ssOpt.value;const list=await stockSheetData();
+    const td=PR_TD;const tdr=PR_TDR;
+    const cols=['#','Item','Brand','Category','Unit',['In stock',1]];
+    if(o.counted)cols.push('Counted');
+    if(o.notes)cols.push('Notes');
+    if(o.showCost)cols.push(['Cost',1],['Value',1]);
+    let html=printHeader('Inventory Stock Sheet',ssFilterText())+'<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(cols)+'<tbody>';
+    let cat=null,i=0,total=0;
+    for(const p of list){
+      if(o.sort==='cat'&&(p.category||'General')!==cat){cat=p.category||'General';html+='<tr><td colspan="'+cols.length+'" style="padding:8px 8px 4px;font-weight:700;color:#204d4a;border-bottom:2px solid #204d4a">'+tbEsc(cat)+'</td></tr>';}
+      total+=ssValue(p);
+      html+='<tr><td style="'+td+';color:#888">'+(++i)+'</td><td style="'+td+'">'+tbEsc(p.name)+(p.sku?'<div style="font-size:10px;color:#888">'+tbEsc(p.sku)+'</div>':'')+'</td>'+
+        '<td style="'+td+'">'+tbEsc(p.brand||'')+'</td><td style="'+td+'">'+tbEsc(p.category||'')+'</td><td style="'+td+'">'+tbEsc(p.unit||'')+'</td>'+
+        '<td style="'+tdr+';font-weight:600;white-space:nowrap">'+tbEsc(ssInStock(p))+'</td>'+
+        (o.counted?'<td style="padding:5px 8px;min-width:70px"><div style="border-bottom:1px solid #333;height:16px"></div></td>':'')+
+        (o.notes?'<td style="padding:5px 8px;min-width:110px"><div style="border-bottom:1px solid #bbb;height:16px"></div></td>':'')+
+        (o.showCost?'<td style="'+tdr+'">'+f(p.costPrice)+'</td><td style="'+tdr+'">'+(p.trackStock===false?'—':f(ssValue(p)))+'</td>':'')+'</tr>';
+    }
+    if(!list.length)html+='<tr><td colspan="'+cols.length+'" style="'+td+';text-align:center;color:#888">No items</td></tr>';
+    html+='</tbody></table><div style="margin-top:10px;font-weight:700">'+list.length+' item'+(list.length===1?'':'s')+(o.showCost?' · Stock value '+f(total):'')+'</div>';
+    openPrintWindow('Inventory Stock Sheet',html);
+  }catch(e){alert(e.message);}
+  ssBusy.value=false;
+}
+async function downloadStockSheetCsv(){
+  ssBusy.value=true;
+  try{
+    const o=ssOpt.value;const list=await stockSheetData();
+    const head=['#','Item','SKU','Brand','Category','Unit','In stock'];
+    if(o.counted)head.push('Counted');
+    if(o.notes)head.push('Notes');
+    if(o.showCost)head.push('Cost','Value');
+    const rows=[head];
+    list.forEach((p,i)=>{
+      const r=[String(i+1),p.name,p.sku||'',p.brand||'',p.category||'',p.unit||'',ssInStock(p)];
+      if(o.counted)r.push('');
+      if(o.notes)r.push('');
+      if(o.showCost)r.push(p.costPrice||0,ssValue(p));
+      rows.push(r);
+    });
+    downloadCsv('stock-sheet-'+today+'.csv',rows);
+  }catch(e){alert(e.message);}
+  ssBusy.value=false;
 }
 async function loadTrialBalance(){
   loadTbHealth();
@@ -1767,7 +1859,7 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,
