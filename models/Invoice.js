@@ -86,12 +86,17 @@ invoiceSchema.pre('save', function(next) {
   next();
 });
 
+// Quantity still to hand over. A return comes out of what was delivered first (same rule the
+// return route uses for restocking); whatever is returned beyond that cancels undelivered goods.
+invoiceSchema.statics.pendingQty = function(item) {
+  if (item.trackStock === false) return 0;   // nothing physical to hand over
+  return Math.max(0, (item.qty || 0) - Math.max(item.deliveredQty || 0, item.returnedQty || 0));
+};
+
 // Per-line delivery status: 'not_delivered' | 'partial' | 'fully_delivered'
 invoiceSchema.methods.lineDeliveryStatus = function(item) {
-  if (item.trackStock === false) return 'fully_delivered';   // nothing physical to hand over
-  const delivered = item.deliveredQty || 0;
-  if (delivered <= 0) return 'not_delivered';
-  if (delivered >= item.qty) return 'fully_delivered';
+  if (this.constructor.pendingQty(item) <= 0.0001) return 'fully_delivered';
+  if ((item.deliveredQty || 0) <= 0) return 'not_delivered';
   return 'partial';
 };
 
@@ -111,7 +116,7 @@ invoiceSchema.methods.toJSON = function() {
   if (obj.items) {
     obj.items = obj.items.map(item => ({
       ...item,
-      pendingQty: item.trackStock === false ? 0 : (item.qty || 0) - (item.deliveredQty || 0),
+      pendingQty: this.constructor.pendingQty(item),
       returnableQty: (item.qty || 0) - (item.returnedQty || 0),
       lineDeliveryStatus: this.lineDeliveryStatus(item)
     }));

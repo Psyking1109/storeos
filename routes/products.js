@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const Product       = require('../models/Product');
 const StoreLocation = require('../models/StoreLocation');
 const { requireAuth, requirePermission } = require('../middleware/auth');
+const escapeRegex = require('../utils/escapeRegex');
 
 router.get('/', requireAuth, async (req, res) => {
   try {
@@ -10,15 +11,11 @@ router.get('/', requireAuth, async (req, res) => {
     let query = {};
     if (active !== 'all' && !search) query.active = true;  // when searching, show all products
     if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { sku:  { $regex: search, $options: 'i' } },
-        { barcode: { $regex: search, $options: 'i' } },
-        { brand: { $regex: search, $options: 'i' } }
-      ];
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
+      query.$or = [{ name: rx }, { sku: rx }, { barcode: rx }, { brand: rx }];
     }
     if (category) query.category = category;
-    if (brand) query.brand = { $regex: '^' + brand.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', $options: 'i' };
+    if (brand) query.brand = { $regex: '^' + escapeRegex(brand.trim()) + '$', $options: 'i' };
     // Typeahead callers pass ?limit=12; the Inventory page lists every match.
     const limit = Math.max(0, parseInt(req.query.limit, 10) || 0);
     const q = Product.find(query).sort({ name: 1 });
@@ -61,12 +58,14 @@ router.get('/commitments-summary', requireAuth, async (req, res) => {
       { $group: { _id: '$items.product', proforma: { $sum: '$items.qty' } } }
     ]);
 
-    // Invoiced-undelivered = sum of pendingQty (qty - deliveredQty) across confirmed invoices, per product
+    // Invoiced-undelivered = sum of pendingQty (qty − the larger of delivered / returned, see Invoice.pendingQty)
     const invoicedAgg = await Invoice.aggregate([
       { $match: { type: 'invoice' } },
       { $unwind: '$items' },
-      { $match: { $expr: { $gt: ['$items.qty', { $ifNull: ['$items.deliveredQty', 0] }] } } },
-      { $group: { _id: '$items.product', undelivered: { $sum: { $subtract: ['$items.qty', { $ifNull: ['$items.deliveredQty', 0] }] } } } }
+      { $match: { 'items.trackStock': { $ne: false } } },
+      { $project: { product: '$items.product', left: { $subtract: ['$items.qty', { $max: [{ $ifNull: ['$items.deliveredQty', 0] }, { $ifNull: ['$items.returnedQty', 0] }] }] } } },
+      { $match: { left: { $gt: 0 } } },
+      { $group: { _id: '$product', undelivered: { $sum: '$left' } } }
     ]);
 
     // On order = still to arrive on staged purchases (ordered − received), per product
@@ -196,7 +195,7 @@ router.get('/:id/movements', requireAuth, async (req, res) => {
               qty: d.qty, unit: item.unit,
               looseMode: item.looseMode||false,
               unitPrice: item.unitPrice, total: d.qty * item.unitPrice,
-              pendingQty: item.qty - (item.deliveredQty || 0)
+              pendingQty: Invoice.pendingQty(item)
             });
           }
         }
@@ -259,7 +258,7 @@ router.get('/:id/commitments', requireAuth, async (req, res) => {
     for (const doc of openInvoices) {
       for (const item of doc.items) {
         if (item.product?.toString() === req.params.id) {
-          const pendingQty = item.qty - (item.deliveredQty || 0);
+          const pendingQty = Invoice.pendingQty(item);
           if (pendingQty > 0.0001) {
             invoiced.push({
               invoiceId: doc._id, invoiceNo: doc.invoiceNo,

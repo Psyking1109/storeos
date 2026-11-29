@@ -4,12 +4,13 @@ const Customer = require('../models/Customer');
 const Invoice = require('../models/Invoice');
 const { requirePermission } = require('../middleware/auth');
 const { customerStatement } = require('../utils/statement');
+const escapeRegex = require('../utils/escapeRegex');
 
 router.get('/', async (req, res) => {
   try {
     const { search } = req.query;
     let query = { active: true };
-    if (search) query.name = { $regex: search, $options: 'i' };
+    if (search) query.name = { $regex: escapeRegex(search), $options: 'i' };
     const customers = await Customer.find(query).sort({ name: 1 });
     res.json(customers);
   } catch (err) { res.status(500).json({ error: err.message }); }

@@ -3,12 +3,13 @@ const mongoose = require('mongoose');
 const Supplier = require('../models/Supplier');
 const Purchase = require('../models/Purchase');
 const { supplierStatement } = require('../utils/statement');
+const escapeRegex = require('../utils/escapeRegex');
 
 router.get('/', async (req, res) => {
   try {
     const { search } = req.query;
     let q = { active: true };
-    if (search) q.name = { $regex: search, $options: 'i' };
+    if (search) q.name = { $regex: escapeRegex(search), $options: 'i' };
     res.json(await Supplier.find(q).sort({ name: 1 }));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

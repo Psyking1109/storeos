@@ -1144,12 +1144,16 @@ watch(pg,async p=>{
   if(p==='cosettings'){mErr.value='';coSettingsOk.value='';loadCoSettings();loadLedgerAccs();}
 });
 watch(ledV,()=>loadLed());
-function openProd(p){eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
+function openProd(p){eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
 function addProdLoc(){const unused=locs.value.filter(l=>!eProd.value.locationStock?.some(ls=>ls.location?.toString()===l._id.toString()));if(!unused.length){alert('All locations added');return;}const l=unused[0];if(!eProd.value.locationStock)eProd.value.locationStock=[];eProd.value.locationStock.push({location:l._id,locationName:l.name,stock:0});}
-// Untracked items (services, labour…) carry no stock settings; an edit leaves the old stock number alone
+// Untracked items (services, labour…) carry no stock settings; an edit leaves the old stock number alone.
+// An edit never sends the stock it was opened with: sales since then would be undone. Stock is only sent
+// when the owner typed it (switching tracking back on) or changed the per-location numbers.
 function prodPayload(){
-  const p={...eProd.value};delete p._wasUntracked;
+  const p={...eProd.value};const reTrack=p._wasUntracked;const locSame=JSON.stringify(p.locationStock||[])===p._origLoc;
+  delete p._wasUntracked;delete p._origLoc;
   if(p.trackStock===false){Object.assign(p,{minStock:0,allowLoose:false});if(p._id){delete p.stock;delete p.looseStock;delete p.locationStock;}else p.stock=0;}
+  else if(p._id){if(!reTrack){delete p.stock;delete p.looseStock;}if(locSame)delete p.locationStock;}
   return p;
 }
 async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,prodPayload());else await api('POST','/products',prodPayload());mProd.value=false;loadProds();loadBrands();}catch(e){mErr.value=e.message;}saving.value=false;}
@@ -1171,7 +1175,8 @@ async function saveStkAdj(){
   try{
     const adj = n(eStk.value.adj)||0;
     const looseAdj = n(eStk.value.looseAdj)||0;
-    const prod = eStk.value.product;
+    // Adjust from the current numbers, not the ones loaded with the page (sales may have happened since)
+    const prod = await api('GET','/products/'+eStk.value.product._id);
     
     // Build update payload
     const update = {};

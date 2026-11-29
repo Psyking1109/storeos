@@ -46,7 +46,9 @@ async function generateInvoiceNumber(typeId, date) {
 
   // ── Existing default numbering (unchanged) ──
   if (!typeId) {
-    const last = await Invoice.findOne({ invoiceType: null }).sort({ createdAt: -1 });
+    // Only real INV-#### invoices: a credit note (RET-INV-0001) or proforma (PRO-0001) created
+    // in between used to give "INV-0NaN" or reuse an existing number
+    const last = await Invoice.findOne({ invoiceType: null, type: { $nin: ['proforma', 'credit_note'] }, invoiceNo: /^INV-\d+$/ }).sort({ createdAt: -1 });
     const n = last ? parseInt(last.invoiceNo.split('-')[1] || 0) + 1 : 1;
     return `INV-${String(n).padStart(4,'0')}`;
   }
@@ -483,7 +485,7 @@ router.post('/:id/deliver', requirePermission('invoices', 'undelivered'), async 
       if (!qty || qty <= 0) continue;
       const item = invoice.items.id(d.itemId);
       if (!item) return res.status(400).json({ error: `Line item ${d.itemId} not found on this invoice.` });
-      const pending = item.qty - (item.deliveredQty || 0);
+      const pending = Invoice.pendingQty(item);
       if (qty > pending + 0.0001) {
         return res.status(400).json({ error: `Cannot deliver ${qty} of "${item.productName}" — only ${pending} pending.` });
       }
