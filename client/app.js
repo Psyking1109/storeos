@@ -573,6 +573,99 @@ function downloadTbCsv(){
   downloadCsv('trial-balance-'+(tbTo.value||today)+'.csv',rows);
 }
 
+// Entries behind one account (Trial Balance drill-down, also Tax Accounts → Statement)
+function printTbDrill(){
+  const t=tbDrill.value;const td=PR_TD;const tdr=PR_TDR;
+  let html=printHeader(t.account,'as at '+fd(t.to||tbTo.value||new Date()))+'<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Date','Description','Ref',['Debit',1],['Credit',1],['Balance',1]])+'<tbody>';
+  if(t.opening)html+='<tr><td colspan="5" style="'+td+';font-weight:700">Opening balance</td><td style="'+tdr+'">'+f(Math.abs(t.opening))+' '+tbDrCr(t.opening)+'</td></tr>';
+  for(const e of t.rows||[])html+='<tr><td style="'+td+';white-space:nowrap">'+tbEsc(fd(e.date))+'</td><td style="'+td+'">'+tbEsc(e.description)+'</td><td style="'+td+'">'+tbEsc(e.reference||'')+'</td><td style="'+tdr+'">'+(e.debit?f(e.debit):'')+'</td><td style="'+tdr+'">'+(e.credit?f(e.credit):'')+'</td><td style="'+tdr+';font-weight:600">'+f(Math.abs(e.runningBalance))+' '+tbDrCr(e.runningBalance)+'</td></tr>';
+  if(!(t.rows||[]).length)html+='<tr><td colspan="6" style="'+td+';text-align:center;color:#888">No entries up to this date</td></tr>';
+  const last=(t.rows||[]).length?t.rows[t.rows.length-1].runningBalance:(t.opening||0);
+  html+='</tbody></table><div style="margin-top:12px;font-weight:700">Closing balance '+f(Math.abs(last))+' '+tbDrCr(last)+'</div>';
+  openPrintWindow(t.account,html);
+}
+function downloadTbDrillCsv(){
+  const t=tbDrill.value;const rows=[['Date','Description','Ref','Debit','Credit','Balance','Dr/Cr']];
+  if(t.opening)rows.push(['','Opening balance','','','',Math.abs(t.opening),tbDrCr(t.opening)]);
+  for(const e of t.rows||[])rows.push([ymd(new Date(e.date)),e.description||'',e.reference||'',e.debit||0,e.credit||0,Math.abs(e.runningBalance),tbDrCr(e.runningBalance)]);
+  downloadCsv((t.account||'account').replace(/[^\w-]+/g,'-')+'-'+(t.to||today)+'.csv',rows);
+}
+
+// ── DAILY REPORT print: the Traditional table; item rows when the Detailed tab is open (or a row is expanded) ──
+function printDailyReport(){
+  const r=rpt.value;if(!r.date)return;
+  const td=PR_TD;const tdr=PR_TDR;const all=rptTab.value==='detail';
+  let html=printHeader('Daily Cash Balance',fd(r.date))+'<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Description',['Debit (Out)',1],['Credit (In)',1]])+'<tbody>';
+  (r.rows||[]).forEach((row,ri)=>{
+    html+='<tr><td style="'+td+(row.type==='opening'?';font-weight:700':'')+'">'+tbEsc(row.label)+(row.count?' <span style="color:#888;font-size:10px">('+row.count+')</span>':'')+(row.type==='receivable'?' <span style="color:#b42318;font-size:10px">A/R</span>':'')+'</td><td style="'+tdr+'">'+(row.debit?f(row.debit):'')+'</td><td style="'+tdr+'">'+(row.credit?f(row.credit):'')+'</td></tr>';
+    if((all||expandedRptRows.value.has(ri))&&row.items&&row.items.length)
+      for(const it of row.items)html+='<tr style="color:#555;font-size:11px"><td style="'+td+';padding-left:24px">'+tbEsc(it.ref||'—')+' &nbsp;'+tbEsc(it.name||it.description||'')+(it.vendor?' · '+tbEsc(it.vendor):'')+(it.status?' <span style="color:#888">['+tbEsc(it.status)+']</span>':'')+'</td>'+
+        '<td style="'+tdr+'">'+(row.type==='receivable'?f(it.balance||0):row.debit?f(it.amount):'')+'</td><td style="'+tdr+'">'+(row.credit?f(it.amount):'')+'</td></tr>';
+  });
+  const tot=(l,v,st)=>'<tr style="'+(st||'')+'"><td style="'+td+'">'+l+'</td><td style="'+td+'"></td><td style="'+tdr+'">'+v+'</td></tr>';
+  html+='</tbody><tfoot><tr style="font-weight:700"><td style="'+td+'">Total</td><td style="'+tdr+'">'+f(r.totalDebit||0)+'</td><td style="'+tdr+'">'+f(r.totalCredit||0)+'</td></tr>'+
+    tot('Cash in Hand',f(r.cashInHand||0),'font-weight:700');
+  if(Math.abs(r.reportDifference||0)>0.01)html+='<tr><td colspan="3" style="'+td+';color:#b42318;font-size:11px">Credit − Debit is '+f((r.totalCredit||0)-(r.totalDebit||0))+', but the cash accounts hold '+f(r.cashInHand||0)+'. Difference '+f(r.reportDifference)+'.</td></tr>';
+  if((r.undepositedCheques?.total||0)>0)html+=tot('Undeposited Cheques ('+(r.undepositedCheques.count||0)+' pending)',f(r.undepositedCheques.total));
+  html+=tot('Cash in Hand (Including Undeposited Cheques)',f(r.cashInHandWithCheques||0),'font-weight:700;color:#204d4a')+'</tfoot></table>';
+  if((r.cashAccounts||[]).length)html+='<div style="margin-top:14px;font-size:12px"><div style="font-weight:700;color:#204d4a;margin-bottom:4px">Cash Account Breakdown</div>'+
+    r.cashAccounts.map(a=>'<div style="display:flex;justify-content:space-between;max-width:360px;border-bottom:1px solid #eee;padding:2px 0"><span>'+tbEsc(a.name)+'</span><span>'+f(a.balance)+'</span></div>').join('')+'</div>';
+  openPrintWindow('Daily Cash Balance '+ymd(new Date(r.date)),html);
+}
+
+// ── TAX REPORT / MONTHLY TAX / TAX ACCOUNTS print + CSV ──
+function printTaxReport(){
+  const t=taxRpt.value;const td=PR_TD;const tdr=PR_TDR;
+  const block=(title,list)=>{
+    let h='<h3 style="color:#204d4a;margin:14px 0 6px">'+title+'</h3><table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Tax','Code',['Rate',1],['Amount (LKR)',1]])+'<tbody>';
+    for(const x of list||[])h+='<tr><td style="'+td+'">'+tbEsc(x.name)+'</td><td style="'+td+'">'+tbEsc(x.code)+' — '+(x.creditable?'Creditable':'Non-creditable')+'</td><td style="'+tdr+'">'+tbEsc(x.rate)+'%</td><td style="'+tdr+'">'+f(x.amount)+'</td></tr>';
+    if(!(list||[]).length)h+='<tr><td colspan="4" style="'+td+';text-align:center;color:#888">None for this period</td></tr>';
+    return h+'</tbody><tfoot><tr style="font-weight:700"><td colspan="3" style="'+td+'">Total</td><td style="'+tdr+'">'+f((list||[]).reduce((s,x)=>s+(x.amount||0),0))+'</td></tr></tfoot></table>';
+  };
+  let html=printHeader('Tax Report',fd(txFr.value)+' – '+fd(txTo.value))+block('Output Tax (Sales)',t.outputTaxes)+block('Input Tax (Purchases)',t.inputTaxes);
+  if((t.irdPositions||[]).length){
+    html+='<h3 style="color:#204d4a;margin:14px 0 6px">IRD Tax Positions</h3><table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Tax',['Output (Sales)',1],['Input (Purchases)',1],['Position',1]])+'<tbody>';
+    for(const p of t.irdPositions)html+='<tr><td style="'+td+'">'+tbEsc(p.name)+' <span style="color:#888">'+tbEsc(p.code)+' '+tbEsc(p.rate)+'%</span></td><td style="'+tdr+'">'+f(p.outputAmount)+'</td><td style="'+tdr+'">('+f(p.inputAmount)+')</td><td style="'+tdr+';font-weight:700">'+(p.netPayable>0?'Payable to IRD ':'Refundable ')+f(Math.abs(p.netPayable))+'</td></tr>';
+    html+='</tbody></table>';
+  }
+  openPrintWindow('Tax Report',html);
+}
+function downloadTaxReportCsv(){
+  const t=taxRpt.value;const rows=[['Section','Tax','Code','Creditable','Rate %','Amount']];
+  for(const x of t.outputTaxes||[])rows.push(['Output (Sales)',x.name,x.code,x.creditable?'Yes':'No',String(x.rate),x.amount||0]);
+  for(const x of t.inputTaxes||[])rows.push(['Input (Purchases)',x.name,x.code,x.creditable?'Yes':'No',String(x.rate),x.amount||0]);
+  for(const p of t.irdPositions||[])rows.push(['IRD position',p.name,p.code,'Yes',String(p.rate),p.netPayable||0]);
+  downloadCsv('tax-report-'+txFr.value+'-to-'+txTo.value+'.csv',rows);
+}
+const taxmStatus=v=>v>0?'Payable':v<0?'Refundable':'Nil';
+function printTaxMonthly(){
+  const t=txMonthly.value;const td=PR_TD;const tdr=PR_TDR;
+  const row=(m,label,b)=>'<tr style="'+(b?'font-weight:700':'')+'"><td style="'+td+'">'+label+'</td><td style="'+tdr+'">'+f(m.totalSales)+'</td><td style="'+tdr+'">'+f(m.outputVAT)+'</td><td style="'+tdr+'">'+f(m.totalPurch)+'</td><td style="'+tdr+'">'+f(m.inputVAT)+'</td><td style="'+tdr+'">'+f(Math.abs(m.netVAT||0))+'</td><td style="'+td+'">'+(b?'':taxmStatus(m.netVAT))+'</td></tr>';
+  let html=printHeader('Monthly Tax Position','Year '+txYear.value)+'<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Month',['Sales',1],['Output Tax',1],['Purchases',1],['Input Tax (Cred.)',1],['Net Tax',1],'Status'])+'<tbody>'+
+    (t.months||[]).map(m=>row(m,tbEsc(m.monthName))).join('')+'</tbody>'+(t.totals?'<tfoot>'+row(t.totals,'Year Total',true)+'</tfoot>':'')+'</table>';
+  openPrintWindow('Monthly Tax '+txYear.value,html);
+}
+function downloadTaxMonthlyCsv(){
+  const t=txMonthly.value;const rows=[['Month','Sales','Output Tax','Purchases','Input Tax (Cred.)','Net Tax','Status']];
+  for(const m of t.months||[])rows.push([m.monthName,m.totalSales||0,m.outputVAT||0,m.totalPurch||0,m.inputVAT||0,m.netVAT||0,taxmStatus(m.netVAT)]);
+  if(t.totals)rows.push(['Year Total',t.totals.totalSales||0,t.totals.outputVAT||0,t.totals.totalPurch||0,t.totals.inputVAT||0,t.totals.netVAT||0,'']);
+  downloadCsv('monthly-tax-'+txYear.value+'.csv',rows);
+}
+function printTxAccs(){
+  const td=PR_TD;const tdr=PR_TDR;
+  let html=printHeader('Tax Accounts','as at '+fd(txAccTo.value||new Date()))+'<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Account','Taxes',['Collected',1],['Claimed',1],['Paid / refunded',1],['Balance',1]])+'<tbody>';
+  for(const r of txAccs.value)html+='<tr><td style="'+td+';font-weight:600">'+tbEsc(r.account)+'</td><td style="'+td+'">'+tbEsc((r.taxes||[]).join(', '))+'</td><td style="'+tdr+'">'+f(r.collected)+'</td><td style="'+tdr+'">'+f(r.claimed)+'</td><td style="'+tdr+'">'+(r.settled?f(r.settled):'—')+'</td>'+
+    '<td style="'+tdr+';font-weight:700">'+txBalLabel(r.balance)+(Math.abs(r.balance)>0.004?' '+f(Math.abs(r.balance)):'')+(r.opening?'<div style="font-weight:400;font-size:10px;color:#888">incl. opening '+f(r.opening)+'</div>':'')+'</td></tr>';
+  if(!txAccs.value.length)html+='<tr><td colspan="6" style="'+td+';text-align:center;color:#888">No tax accounts</td></tr>';
+  html+='</tbody></table><div style="margin-top:8px;font-size:11px;color:#666">"You owe" = payable to government · "Refund due" = refundable to you.</div>';
+  openPrintWindow('Tax Accounts',html);
+}
+function downloadTxAccsCsv(){
+  const rows=[['Account','Taxes','Collected','Claimed','Opening','Paid / refunded','Balance','Position']];
+  for(const r of txAccs.value)rows.push([r.account,(r.taxes||[]).join(', '),r.collected||0,r.claimed||0,r.opening||0,r.settled||0,r.balance||0,txBalLabel(r.balance)]);
+  downloadCsv('tax-accounts-'+(txAccTo.value||today)+'.csv',rows);
+}
+
 // ── INVENTORY STOCK SHEET (print / CSV) ──────────────────────────────────────
 const mStockSheet=ref(false);
 const ssOpt=ref({category:'',brand:'',trackedOnly:true,inactive:false,sort:'cat',counted:true,notes:false,showCost:false});
@@ -1859,7 +1952,7 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,
