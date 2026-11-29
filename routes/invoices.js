@@ -188,9 +188,10 @@ async function stampTrackStock(items) {
   for (const i of items || []) i.trackStock = !(i.product && untracked.has(String(i.product)));
 }
 
-// Undo stock deduction for qty of an invoice line (mirror of the sale-time logic)
+// Undo stock deduction for qty of an invoice line (mirror of the sale-time logic).
+// A negative qty takes stock back out (deleting a credit note that restocked a return).
 async function restoreStock(item, qty) {
-  if (!item.product || qty <= 0 || item.trackStock === false) return;
+  if (!item.product || !qty || item.trackStock === false) return;
   const prod = await Product.findById(item.product);
   if (!prod) return;
   if (item.looseMode && prod.allowLoose && prod.looseConversion > 0) {
