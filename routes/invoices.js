@@ -149,6 +149,26 @@ function paymentError(p) {
   return null;
 }
 
+// A payment split over several parts (cash, cheques, transfers to different banks): each part is checked
+// (account exists, cheque number given) before anything is written. Returns the parts with amounts rounded.
+async function checkPayments(list, maxTotal, what) {
+  if (!Array.isArray(list)) return null;
+  const parts = list.map(p => ({ ...p, amount: Math.round((Number(p && p.amount) || 0) * 100) / 100 })).filter(p => p.amount > 0);
+  if (!parts.length) return [];
+  for (const p of parts) {
+    const pe = paymentError(p);
+    if (pe) throw Object.assign(new Error(pe), { status: 400 });
+    if (p.paymentMode === 'bank' && !(mongoose.isValidObjectId(p.bankAccount) && await BankAccount.exists({ _id: p.bankAccount })))
+      throw Object.assign(new Error('Bank account not found'), { status: 400 });
+    if ((p.paymentMode || 'cash') === 'cash' && !(mongoose.isValidObjectId(p.cashAccount) && await CashAccount.exists({ _id: p.cashAccount })))
+      throw Object.assign(new Error('Cash account not found'), { status: 400 });
+  }
+  const total = Math.round(parts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+  if (total > maxTotal + 0.004)
+    throw Object.assign(new Error(`The payments add up to ${total.toFixed(2)}, more than the ${maxTotal.toFixed(2)} ${what}. For more than the bill, use Customers → Payment (advance / change).`), { status: 400 });
+  return parts;
+}
+
 // Receive a payment against an invoice: Dr the actual cash/bank account (or Cheques Receivable), Cr AR.
 // A cheque payment also creates a Cheque record (pending, in hand) so it can be deposited or endorsed later.
 async function receivePayment(inv, p) {
@@ -271,10 +291,20 @@ router.post('/', createPermission, async (req, res) => {
     const docType = ['proforma','invoice'].includes(data.type) ? data.type : 'invoice';
     data.type = docType;
 
-    if (docType === 'invoice') {
+    // Paid in several parts (data.payments: cash, cheques, transfers…) or one (data.paid + paymentMode)
+    let payParts = null;
+    if (docType === 'invoice' && Array.isArray(data.payments) && data.payments.length) {
+      // the total is worked out below; check the parts now (their sum is checked against the total then)
+      payParts = await checkPayments(data.payments, Infinity, '');
+      data.paid = Math.round(payParts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+      const first = payParts[0] || {};
+      data.paymentMode = first.paymentMode || data.paymentMode;
+      delete data.cashAccount; delete data.bankAccount; delete data.chequeNo;
+    } else if (docType === 'invoice') {
       const pe = paymentError({ amount: data.paid, paymentMode: data.paymentMode, cashAccount: data.cashAccount, bankAccount: data.bankAccount, chequeNo: data.chequeNo });
       if (pe) return res.status(400).json({ error: pe });
     }
+    delete data.payments;
 
     await stampTrackStock(data.items);
 
@@ -288,6 +318,8 @@ router.post('/', createPermission, async (req, res) => {
       ? (data.items||[]).reduce((s,i) => s+(i.lineTotal||0), 0)
       : subtotal + totalTax) - (data.discount || 0);
     data.balance = data.total - (data.paid || 0);
+    if (payParts && data.paid > data.total + 0.004)
+      return res.status(400).json({ error: `The payments add up to ${data.paid.toFixed(2)}, more than the ${data.total.toFixed(2)} bill. For more than the bill, use Customers → Payment (advance / change).` });
 
     // ══════════════════════════════════════════════════════════════
     // BOOKING / PROFORMA — soft commitment only. No stock, ledger, or
@@ -392,11 +424,16 @@ router.post('/', createPermission, async (req, res) => {
 
     // Ledger: raise the invoice, then receive any payment made at the counter
     await Ledger.insertMany(invoiceRaiseEntries(invoice, breakdown, `Invoice ${invoice.invoiceNo}`, await loadTaxMap()));
-    await receivePayment(invoice, {
-      amount: data.paid, paymentMode: data.paymentMode, cashAccount: data.cashAccount, bankAccount: data.bankAccount,
-      chequeNo: data.chequeNo, chequeDate: data.chequeDate, chequeBank: data.chequeBank, chequeBranch: data.chequeBranch,
-      drawer: data.chequeDrawer, date: data.date,
-    });
+    if (payParts) {
+      // each part on its own: each cheque is its own Cheque (a bounced one takes back only its part)
+      for (const p of payParts) await receivePayment(invoice, { ...p, drawer: p.chequeDrawer, date: data.date });
+    } else {
+      await receivePayment(invoice, {
+        amount: data.paid, paymentMode: data.paymentMode, cashAccount: data.cashAccount, bankAccount: data.bankAccount,
+        chequeNo: data.chequeNo, chequeDate: data.chequeDate, chequeBank: data.chequeBank, chequeBranch: data.chequeBranch,
+        drawer: data.chequeDrawer, date: data.date,
+      });
+    }
 
     res.status(201).json(invoice);
   } catch(err) { res.status(400).json({ error:err.message }); }
@@ -670,6 +707,17 @@ router.patch('/:id/payment', requirePermission('invoices'), async (req, res) => 
     const inv = await Invoice.findById(req.params.id);
     if (!inv) return res.status(404).json({ error:'Not found' });
     if (inv.type !== 'invoice') return res.status(400).json({ error: 'Payments can only be recorded against invoices' });
+    // Several parts at once (req.body.payments): cash, cheques, transfers to different banks
+    if (Array.isArray(req.body.payments)) {
+      const parts = await checkPayments(req.body.payments, inv.balance, 'left to pay');
+      if (!parts.length) return res.status(400).json({ error: 'Enter the amount' });
+      const total = Math.round(parts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+      inv.paid += total;
+      await inv.save();
+      if (inv.customer) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: -total } });
+      for (const p of parts) await receivePayment(inv, { ...p, drawer: p.chequeDrawer, date: date || new Date() });
+      return res.json(inv);
+    }
     const pay = Math.min(Number(amount) || 0, inv.balance);
     if (!(pay > 0)) return res.status(400).json({ error: 'Amount must be greater than 0 and the invoice must have a balance' });
     const pe = paymentError({ amount: pay, paymentMode, cashAccount, bankAccount, chequeNo });

@@ -42,6 +42,8 @@ const customerReceiptSchema = new mongoose.Schema({
   cheque:       { type: mongoose.Schema.Types.ObjectId, ref: 'Cheque' },
   chequeNo:     { type: String, default: '' },
   bounced:      { type: Boolean, default: false },
+  // Paid in several parts at once (cheques, transfers, cash): every part's receipt has the same group
+  group:        { type: String, default: '' },
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });

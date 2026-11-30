@@ -281,6 +281,68 @@ async function recordPayment(customerId, body) {
   return rc;
 }
 
+// One payment made of several parts — e.g. two cheques and a transfer to each of two banks.
+// body: { date, reference, note, tenders: [{ paymentMode: cash | bank | cheque, cashAccount, bankAccount,
+//         chequeNo, chequeDate, chequeBank, chequeDrawer, amount, reference }], allocations, leftover, heldFor, change }
+// Each part becomes its own receipt (same `group`), paying the bills in turn: cheques first, then
+// transfers, then cash — so if a cheque bounces only the bills it paid are unpaid again, and money
+// over the bills comes from cash / transfers (which can also be held for charges or given as change).
+const TENDER_ORDER = { cheque: 0, bank: 1, cash: 2 };
+async function recordMultiPayment(customerId, body) {
+  const c = await loadCustomer(customerId);
+  const list = (Array.isArray(body.tenders) ? body.tenders : []).map(t => ({ ...t, amount: r2(t && t.amount) }));
+  if (list.length < 2) fail('Add at least two parts, or pay in one part');
+  // Check every part before anything is written
+  for (const [i, t] of list.entries()) {
+    if (!(t.amount > 0)) fail(`Enter the amount of part ${i + 1}`);
+    await moneyAccount(t, `part ${i + 1}`, { cheque: true });
+  }
+  const total = r2(list.reduce((s, t) => s + t.amount, 0));
+  const parts = await checkAllocations(c, body.allocations, +1, true);
+  const applied = r2(parts.reduce((s, p) => s + p.amount, 0));
+  if (applied > total + EPS) fail(`The bills add up to ${applied.toFixed(2)}, more than the ${total.toFixed(2)} received`);
+  const order = list.map((t, i) => ({ t, i })).sort((a, b) => (TENDER_ORDER[a.t.paymentMode] - TENDER_ORDER[b.t.paymentMode]) || (a.i - b.i));
+  // Share the bills out: each part pays what it can, in that order
+  const queue = parts.map(p => ({ ...p }));
+  const plan = order.map(({ t }) => {
+    let left = t.amount; const take = [];
+    while (left > EPS && queue.length) {
+      const q = queue[0], amt = r2(Math.min(left, q.amount));
+      take.push(q.kind === 'opening' ? { opening: true, amount: amt } : { invoice: q.invoice, amount: amt });
+      q.amount = r2(q.amount - amt); left = r2(left - amt);
+      if (q.amount <= EPS) queue.shift();
+    }
+    return { t, take, extra: left };
+  });
+  const extraTotal = r2(plan.reduce((s, x) => s + x.extra, 0));
+  const leftover = body.leftover || (body.change && body.change.paymentMode ? 'change' : undefined);
+  if (extraTotal > EPS) {
+    if (!['advance', 'held', 'change'].includes(leftover))
+      fail(`${extraTotal.toFixed(2)} is more than the bills: keep it as advance, hold it for other charges, or give it back as change`);
+    if (leftover !== 'advance' && plan.some(x => x.t.paymentMode === 'cheque' && x.extra > EPS))
+      fail('The cheques add up to more than the bills. A cheque can\'t give change or be held for charges — keep the extra as advance.');
+    if (leftover === 'change') await moneyAccount(body.change || {}, 'the change given back');
+  }
+  const group = String(new mongoose.Types.ObjectId());
+  const done = [];
+  try {
+    for (const x of plan) {
+      if (!x.take.length && !(x.extra > EPS)) continue;
+      const rc = await recordPayment(c._id, { ...x.t, date: body.date, note: body.note, reference: x.t.reference || body.reference,
+        allocations: x.take, leftover: x.extra > EPS ? leftover : undefined, heldFor: body.heldFor, change: body.change });
+      rc.group = group; await rc.save();
+      done.push(rc);
+    }
+  } catch (e) {
+    for (const rc of done.reverse()) await undoReceipt(rc, { force: true }).catch(() => {});
+    throw e;
+  }
+  return { group, receipts: done, receiptNo: done.map(r => r.receiptNo).join(', '), amount: total,
+    advance: r2(done.reduce((s, r) => s + (r.advance || 0), 0)), held: r2(done.reduce((s, r) => s + (r.held || 0), 0)),
+    change: { amount: r2(done.reduce((s, r) => s + ((r.change && r.change.amount) || 0), 0)) }, heldFor: body.heldFor || '',
+    cheques: done.filter(r => r.chequeNo).map(r => r.chequeNo) };
+}
+
 // body: { date, paymentMode, cashAccount, bankAccount, reference, note, allocations: [{ invoice | opening | advance, amount }] }
 async function recordRefund(customerId, body) {
   const c = await loadCustomer(customerId);
@@ -420,4 +482,4 @@ async function chequeReturned(chq) {
 
 const listReceipts = customerId => CustomerReceipt.find({ customer: customerId }).sort({ date: -1, createdAt: -1 }).lean();
 
-module.exports = { openItems, recordPayment, recordRefund, recordPayout, deleteReceipt, listReceipts, chequeReturned };
+module.exports = { openItems, recordPayment, recordMultiPayment, recordRefund, recordPayout, deleteReceipt, listReceipts, chequeReturned };

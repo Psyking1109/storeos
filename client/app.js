@@ -911,7 +911,7 @@ const eBAcc=ref({});const eBTx=ref({});const eChq=ref({});const chqStsData=ref({
 const payDoc=ref(null);const payAmt=ref(0);const payMode=ref('cash');const payCashAcc=ref('');const payBankAcc=ref('');const payChqNo=ref('');const payDate=ref(today);const payChqDate=ref('');const payChqBank=ref('');const payChqDrawer=ref('');
 const iSrch=ref('');const iSrchRes=ref([]);const iSrchLoading=ref(false);const poSrch=ref('');const poSrchRes=ref([]);
 const invNoPreview=ref('');
-function fInv(){return{delivery:'all',type:'invoice',customer:'',customerName:'Walk-in Customer',customerTin:'',customerAddress:'',customerPhone:'',placeOfSupply:'',dateOfDelivery:'',date:today,dueDate:'',taxInclusive:false,taxInvoice:false,invoiceType:'',invoiceTypeName:'',invTypeTaxConfig:[],toggledTaxes:{},items:[],subtotal:0,taxAmount:0,taxBreakdown:[],discount:0,total:0,paid:0,balance:0,paymentMode:'cash',cashAccount:'',bankAccount:'',chequeNo:'',notes:''};} 
+function fInv(){return{extraPays:[],delivery:'all',type:'invoice',customer:'',customerName:'Walk-in Customer',customerTin:'',customerAddress:'',customerPhone:'',placeOfSupply:'',dateOfDelivery:'',date:today,dueDate:'',taxInclusive:false,taxInvoice:false,invoiceType:'',invoiceTypeName:'',invTypeTaxConfig:[],toggledTaxes:{},items:[],subtotal:0,taxAmount:0,taxBreakdown:[],discount:0,total:0,paid:0,balance:0,paymentMode:'cash',cashAccount:'',bankAccount:'',chequeNo:'',notes:''};} 
 const nInv=ref(fInv());
 // Keep printInv synced with nInv whenever live preview is active
 watch(nInv,(val)=>{if(showLivePreview.value)printInv.value=JSON.parse(JSON.stringify(val));},{deep:true});
@@ -1336,16 +1336,32 @@ function calcInv(){try{
   nInv.value.balance=nInv.value.total-(nInv.value.paid||0);
 }catch(e){console.error('calcInv error:',e);}}
 function openNewInv(docType){nInv.value=fInv();if(docType)nInv.value.type=docType;invNoPreview.value='';previewInvNo();iSrch.value='';iSrchRes.value=[];mErr.value='';loadCusts();loadTxRates();loadInvTypes();loadCas();loadBaccs();mInv.value=true;}
+// Paid in several parts (more cheques / transfers / cash): "Payment Received" is the total; the first part
+// (Payment Mode above) is what is left after the extra parts
+const newPayPart=mode=>({paymentMode:mode||'cheque',cashAccount:'',bankAccount:'',chequeNo:'',chequeDate:'',chequeBank:'',chequeDrawer:'',amount:''});
+function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];nInv.value.extraPays.push(newPayPart('cheque'));}
+const invFirstPart=computed(()=>Math.round((n(nInv.value.paid)-(nInv.value.extraPays||[]).reduce((s,x)=>s+n(x.amount),0))*100)/100);
 // Goods on the bill: all handed over now, all later (Undelivered), or part now (per line)
 // (Part now: a line left empty is handed over in full)
 function setInvDelivery(mode){nInv.value.delivery=mode;}
-async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=pe;return;}}
+async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}
+  const extras=nInv.value.type==='invoice'?(nInv.value.extraPays||[]):[];
+  if(extras.length){
+    if(!(invFirstPart.value>0)){mErr.value='The first payment ('+nInv.value.paymentMode+') must be more than 0: Payment Received is the total of all parts';return;}
+    for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of payment part '+(i+2);return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){mErr.value='Part '+(i+2)+': '+pe;return;}}
+  }
+  if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=(extras.length?'Part 1: ':'')+pe;return;}}
   const body={...nInv.value,items:nInv.value.items.map(it=>{const x={...it};delete x.deliverNowQty;delete x.defaultTaxCodes;
     // the server takes deliveredQty as what is handed over now (left out = all of it, as before)
     if(nInv.value.type==='invoice'&&nInv.value.delivery==='none')x.deliveredQty=0;
     if(nInv.value.type==='invoice'&&nInv.value.delivery==='some'){const v=it.deliverNowQty;x.deliveredQty=v===undefined||v===null||v===''?n(it.qty):Math.min(Math.max(n(v),0),n(it.qty));}
     return x;})};
-  delete body.delivery;
+  delete body.delivery;delete body.extraPays;
+  if(extras.length){
+    const I=nInv.value,r2x=v=>Math.round(n(v)*100)/100,part=x=>({paymentMode:x.paymentMode,cashAccount:x.paymentMode==='cash'?x.cashAccount:undefined,bankAccount:x.paymentMode==='bank'?x.bankAccount:undefined,
+      chequeNo:x.paymentMode==='cheque'?x.chequeNo:undefined,chequeDate:x.paymentMode==='cheque'?(x.chequeDate||undefined):undefined,chequeBank:x.paymentMode==='cheque'?x.chequeBank:undefined,chequeDrawer:x.paymentMode==='cheque'?x.chequeDrawer:undefined});
+    body.payments=[{...part(I),amount:invFirstPart.value},...extras.map(x=>({...part(x),amount:r2x(x.amount)}))];
+  }
   saving.value=true;mErr.value='';try{await api('POST','/invoices',body);mInv.value=false;loadInvs();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delInv(id){if(!confirm('Delete invoice?'))return;try{await api('DELETE','/invoices/'+id);loadInvs();}catch(e){alert(e.message);}}
 async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;}try{poSrchRes.value=suppBrandsFirst(await api('GET','/products?search='+encodeURIComponent(poSrch.value)+'&limit=12'),nPO.value.supplier).slice(0,8);}catch(e){}}
@@ -1408,7 +1424,7 @@ function pmSetMode(obj,mode){
 async function openPayment(c,tab){
   pmC.value=c;pmTab.value=tab||'receive';mErr.value='';mPm.value=true;
   await Promise.all([loadCas(),loadBaccs()]);
-  pmF.value={amount:'',date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:'',leftover:'advance',
+  pmF.value={extra:[],amount:'',date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:'',leftover:'advance',
     change:{paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank')}};
   pmRf.value={date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:''};
   pmHo.value={amount:'',date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),paidTo:'',heldFor:'',reference:''};
@@ -1460,23 +1476,34 @@ const pmTotalOwed=computed(()=>r2(pmRows.value.reduce((s,r)=>s+r.open,0)));
 const pmChange=computed(()=>r2(n(pmF.value.amount)-pmApplied.value));
 const pmRefTotal=computed(()=>r2(pmRefRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r.pay),0)));
 function pmAccErr(m,what){if(m.paymentMode==='cheque'&&!String(m.chequeNo||'').trim())return 'Enter the cheque number';if(m.paymentMode==='cash'&&!m.cashAccount)return 'Select the cash account for '+what;if(m.paymentMode==='bank'&&!m.bankAccount)return 'Select the bank account for '+what;return '';}
+// Several parts at once: "Amount received" is the total; the first part (Paid by) is what's left after the others
+function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];pmF.value.extra.push(newPayPart('cheque'));}
+const pmFirstPart=computed(()=>Math.round((n(pmF.value.amount)-((pmF.value&&pmF.value.extra)||[]).reduce((s,x)=>s+n(x.amount),0))*100)/100);
+// every part a cheque: the extra can only be kept as advance
+const pmAllCheque=computed(()=>pmF.value.paymentMode==='cheque'&&((pmF.value.extra)||[]).every(x=>x.paymentMode==='cheque'));
 async function savePmReceive(){
   const p=pmF.value;mErr.value='';const adv=p.paymentMode==='advance';
   if(!(n(p.amount)>0)){mErr.value=adv?'Enter how much advance to use':'Enter the amount received';return;}
   if(adv&&!pmApplied.value){mErr.value='Tick the bills to pay from the advance';return;}
   if(pmChange.value<-0.004){mErr.value='The bills ticked ('+f(pmApplied.value)+') are more than the amount '+(adv?'of advance used':'received')+' ('+f(p.amount)+')';return;}
-  let er=adv?'':pmAccErr(p,'the payment');if(er){mErr.value=er;return;}
+  const extras=adv?[]:(p.extra||[]);
+  let er=adv?'':pmAccErr(p,'the payment');if(er){mErr.value=(extras.length?'Part 1: ':'')+er;return;}
+  if(extras.length){
+    if(!(pmFirstPart.value>0)){mErr.value='The first part must be more than 0: Amount received is the total of all parts';return;}
+    for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of part '+(i+2);return;}er=pmAccErr(x,'part '+(i+2));if(er){mErr.value='Part '+(i+2)+': '+er;return;}}
+  }
   const extra=!adv&&pmChange.value>0.004;
   if(extra&&p.leftover==='change'){er=pmAccErr(p.change,'the change');if(er){mErr.value=er;return;}}
   if(extra&&p.leftover==='held'&&!String(p.heldFor||'').trim()){mErr.value='Say what the extra is for (e.g. transport, labour)';return;}
   const body={kind:'payment',amount:r2(adv?pmApplied.value:p.amount),date:p.date,...(adv?{paymentMode:'advance'}:pmMoney(p)),reference:p.reference,note:p.note,
     allocations:pmRows.value.filter(r=>r.on&&n(r.pay)>0).map(r=>r.opening?{opening:true,amount:r2(r.pay)}:{invoice:r.invoice,amount:r2(r.pay)}),
     leftover:extra?p.leftover:undefined,change:extra&&p.leftover==='change'?pmMoney(p.change):undefined,heldFor:extra&&p.leftover==='held'?p.heldFor:undefined};
+  if(extras.length){body.tenders=[{...pmMoney(p),amount:pmFirstPart.value},...extras.map(x=>({...pmMoney(x),amount:r2(x.amount)}))];}
   saving.value=true;
   try{const rc=await api('POST','/customers/'+pmC.value._id+'/receipts',body);
-    pmF.value={...pmF.value,amount:'',reference:'',note:'',chequeNo:'',chequeDate:'',chequeBank:'',chequeDrawer:''};pmAmtTyped.value=false;pmAuto.value=true;
+    pmF.value={...pmF.value,extra:[],amount:'',reference:'',note:'',chequeNo:'',chequeDate:'',chequeBank:'',chequeDrawer:''};pmAmtTyped.value=false;pmAuto.value=true;
     await loadPm();loadCusts();loadCas();loadBaccs();
-    alert(rc.receiptNo+' saved — '+f(rc.amount)+(rc.paymentMode==='advance'?' paid from advance':rc.paymentMode==='cheque'?' received by cheque #'+rc.chequeNo+' (now in hand on the Cheques page)':' received')+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):'')+(n(rc.advance)?', '+f(rc.advance)+' kept as advance':'')+(n(rc.held)?', '+f(rc.held)+' held for '+rc.heldFor:''));
+    alert(rc.receiptNo+' saved — '+f(rc.amount)+(rc.receipts?' received in '+rc.receipts.length+' parts'+(rc.cheques&&rc.cheques.length?' (cheque'+(rc.cheques.length>1?'s':'')+' #'+rc.cheques.join(', #')+' now in hand on the Cheques page)':''):rc.paymentMode==='advance'?' paid from advance':rc.paymentMode==='cheque'?' received by cheque #'+rc.chequeNo+' (now in hand on the Cheques page)':' received')+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):'')+(n(rc.advance)?', '+f(rc.advance)+' kept as advance':'')+(n(rc.held)?', '+f(rc.held)+' held for '+rc.heldFor:''));
     pmF.value.paymentMode==='advance'&&pmSetMode(pmF.value,'cash');
     if(n(rc.held))pmTab.value='held';
     else if(!pmRows.value.length&&!n(pmItems.value.advance))pmTab.value='history';}
@@ -1569,8 +1596,23 @@ async function saveExp(){
   saving.value=false;
 }
 async function delExp(id){if(!confirm('Delete expense?'))return;try{await api('DELETE','/expenses/'+id);loadExps();loadCas();loadBaccs();}catch(e){alert(e.message);}}
-function openPay(doc,type){payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
-async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return;}const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
+// Invoice Pay in several parts: Amount is the total; part 1 (Payment Mode) is what's left after the others
+const payExtra=ref([]);
+const payFirstPart=computed(()=>Math.round((n(payAmt.value)-payExtra.value.reduce((s,x)=>s+n(x.amount),0))*100)/100);
+function openPay(doc,type){payExtra.value=[];payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
+async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return;}
+  if(payDoc.value&&payDoc.value.invoiceNo&&payExtra.value.length){
+    if(!(payFirstPart.value>0)){alert('Part 1 must be more than 0: Amount is the total of all parts');return;}
+    const pe1=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,'in');if(pe1){alert('Part 1: '+pe1);return;}
+    for(const [i,x] of payExtra.value.entries()){if(!(n(x.amount)>0)){alert('Enter the amount of part '+(i+2));return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){alert('Part '+(i+2)+': '+pe);return;}}
+    const r2x=v=>Math.round(n(v)*100)/100,part=x=>({paymentMode:x.paymentMode,cashAccount:x.paymentMode==='cash'?x.cashAccount:undefined,bankAccount:x.paymentMode==='bank'?x.bankAccount:undefined,
+      chequeNo:x.paymentMode==='cheque'?x.chequeNo:undefined,chequeDate:x.paymentMode==='cheque'?(x.chequeDate||undefined):undefined,chequeBank:x.paymentMode==='cheque'?x.chequeBank:undefined,chequeDrawer:x.paymentMode==='cheque'?x.chequeDrawer:undefined});
+    const payments=[{...part({paymentMode:payMode.value,cashAccount:payCashAcc.value,bankAccount:payBankAcc.value,chequeNo:payChqNo.value,chequeDate:payChqDate.value,chequeBank:payChqBank.value,chequeDrawer:payChqDrawer.value}),amount:payFirstPart.value},
+      ...payExtra.value.map(x=>({...part(x),amount:r2x(x.amount)}))];
+    saving.value=true;
+    try{await api('PATCH','/invoices/'+payDoc.value._id+'/payment',{payments,date:payDate.value});mPay.value=false;loadInvs();}catch(e){alert(e.message);}
+    saving.value=false;return;
+  }const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
 // Bank accounts carry the bank's own figures: current balance (negative = overdrawn), overdraft approved,
 // total holds, unrealized cheques; available = current + overdraft approved − holds − unrealized cheques.
 function openBAcc(a){
@@ -2212,15 +2254,15 @@ cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,
 txFr,txTo,txYear,txYears,curYear,curMonth,txMonthly,rpt,rptDate,rptTab,
 psrch,ifilt,pofilt,docTypeFilt,exFrom,exTo,suppHist,stmtAcc,stmtFr,stmtTo,stmtRows,stmtInfo,
-payDoc,payAmt,payMode,payCashAcc,payBankAcc,payChqNo,payDate,
+payDoc,payAmt,payMode,payCashAcc,payBankAcc,payChqNo,payDate,payExtra,payFirstPart,
 iSrch,iSrchRes,iSrchLoading,poSrch,poSrchRes,invNoPreview,nInv,nPO,
 mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mBAcc,mBTx,mStmt,mChq,mChqSts,mInv,mPO,
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,toggleTaxInvoice,setInvDelivery,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
-openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
+openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
 openBAcc,saveBAcc,delBAcc,openBankInOut,mCashEntry,eCashEnt,openCashEntry,saveCashEntry2,bAccPreview,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,

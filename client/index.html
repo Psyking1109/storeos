@@ -2323,6 +2323,27 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <div class="fl"><label>Drawer <span style="font-size:10px;color:var(--tx3)">if not the customer</span></label><input v-model="pmF.chequeDrawer" class="fc"/></div>
           </div>
           <div v-if="pmF.paymentMode==='cheque'" style="font-size:11px;color:var(--tx3);margin-top:4px">The cheque goes to the Cheques page as in hand. Deposit it there; if it bounces or comes back, the bills it paid go back to unpaid.</div>
+          <!-- More parts: other cheques / transfers / cash in the same payment -->
+          <template v-if="pmF.paymentMode!=='advance'">
+            <div v-for="(x,xi) in (pmF.extra||[])" :key="xi">
+            <div class="pay-part" style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;margin-top:6px;padding:8px;border:1px solid var(--brd2);border-radius:var(--r)">
+              <div class="fl" style="flex:0 0 130px"><label>Part {{xi+2}}</label><select v-model="x.paymentMode" class="fc" @change="pmSetMode(x,x.paymentMode)"><option value="cheque">Cheque</option><option value="bank">Bank transfer</option><option value="cash">Cash</option></select></div>
+              <div class="fl" v-if="x.paymentMode==='bank'" style="flex:1;min-width:140px"><label>Bank Account</label><select v-model="x.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <div class="fl" v-if="x.paymentMode==='cash'" style="flex:1;min-width:140px"><label>Cash Account</label><select v-model="x.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <template v-if="x.paymentMode==='cheque'">
+                <div class="fl" style="flex:0 0 110px"><label>Cheque No. *</label><input v-model="x.chequeNo" class="fc"/></div>
+                <div class="fl" style="flex:0 0 140px"><label>Cheque date</label><input v-model="x.chequeDate" type="date" class="fc"/></div>
+                <div class="fl" style="flex:0 0 100px"><label>Bank</label><input v-model="x.chequeBank" class="fc"/></div>
+              </template>
+              <div class="fl" style="flex:0 0 120px"><label>Amount *</label><input v-model="x.amount" type="number" step="0.01" min="0" class="fc" style="text-align:right"/></div>
+              <button type="button" class="btn btn-d btn-sm" style="margin-bottom:4px" @click="(pmF.extra||[]).splice(xi,1)" title="Remove this part">×</button>
+            </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-o btn-sm" @click="addPmPart">+ Add cheque / transfer</button>
+              <span v-if="(pmF.extra||[]).length" style="font-size:12px" :class="pmFirstPart>0?'':'cr'">Part 1 ({{pmF.paymentMode==='cheque'?'cheque':pmF.paymentMode==='bank'?'bank transfer':'cash'}}): <b class="mn">{{f(pmFirstPart)}}</b> — what's left of the {{f(pmF.amount)}} received</span>
+            </div>
+          </template>
           <template v-if="pmRows.length">
           <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;gap:8px;flex-wrap:wrap">
             <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Bills it pays <span style="text-transform:none;letter-spacing:0">— oldest first{{pmAuto?' (filled in for you)':''}}</span></div>
@@ -2351,8 +2372,8 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           </div>
           <div v-if="pmF.paymentMode!=='advance'&&pmChange>0.004" class="fg" style="margin-top:10px;border:1px dashed var(--acc);border-radius:var(--r);padding:10px">
             <div class="fl"><label>The extra {{f(pmChange)}} is</label>
-              <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.leftover==='advance'?'btn-p':'btn-o'" @click="pmF.leftover='advance'">⭐ Kept as advance (credit)</button><template v-if="pmF.paymentMode!=='cheque'"><button type="button" class="btn btn-sm" :class="pmF.leftover==='held'?'btn-p':'btn-o'" @click="pmF.leftover='held'">📦 Held for other charges</button><button type="button" class="btn btn-sm" :class="pmF.leftover==='change'?'btn-p':'btn-o'" @click="pmF.leftover='change'">↩ Given back as change</button></template></div>
-              <div v-if="pmF.paymentMode==='cheque'" style="font-size:11px;color:var(--tx3);margin-top:4px">With a cheque the extra can only be kept as advance — take money for other charges or change in cash on its own receipt.</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.leftover==='advance'?'btn-p':'btn-o'" @click="pmF.leftover='advance'">⭐ Kept as advance (credit)</button><template v-if="!pmAllCheque"><button type="button" class="btn btn-sm" :class="pmF.leftover==='held'?'btn-p':'btn-o'" @click="pmF.leftover='held'">📦 Held for other charges</button><button type="button" class="btn btn-sm" :class="pmF.leftover==='change'?'btn-p':'btn-o'" @click="pmF.leftover='change'">↩ Given back as change</button></template></div>
+              <div v-if="pmAllCheque" style="font-size:11px;color:var(--tx3);margin-top:4px">With a cheque the extra can only be kept as advance — take money for other charges or change in cash on its own receipt.</div>
               <div style="font-size:11px;color:var(--tx3);margin-top:4px">{{pmF.leftover==='advance'?'It stays with you as their credit — use it on their next bills (Paid by → Advance credit) or refund it later.':pmF.leftover==='held'?'Not for their bills: their money you keep to pay something for them (transport, labour…). Pay it out from the Held tab when you spend it.':'You hand it back now.'}}</div></div>
             <div v-if="pmF.leftover==='held'" class="fl"><label>What is it for? *</label><input v-model="pmF.heldFor" class="fc" placeholder="e.g. transport, labour, unloading"/></div>
             <div v-if="pmF.leftover==='change'" class="fr">
@@ -2643,6 +2664,28 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div class="fr"><div class="fl"><label>Cheque No. *</label><input v-model="payChqNo" class="fc"/></div><div class="fl"><label>Cheque / Due Date</label><input v-model="payChqDate" type="date" class="fc"/></div></div>
         <div class="fr" v-if="payDoc?.invoiceNo"><div class="fl"><label>Drawn On Bank</label><input v-model="payChqBank" class="fc"/></div><div class="fl"><label>Drawer (if 3rd party)</label><input v-model="payChqDrawer" class="fc" placeholder="Blank = customer"/></div></div>
         <div style="font-size:11px;color:var(--tx3)">{{payDoc?.invoiceNo?'Goes to Cheques as "in hand". Deposit or endorse it from there.':'Goes to Cheques as issued. It leaves the bank when you mark it cleared.'}}</div>
+      </template>
+      <!-- More parts (invoices): other cheques / transfers / cash in the same payment -->
+      <template v-if="payDoc?.invoiceNo">
+        <div v-for="(x,xi) in payExtra" :key="xi">
+            <div class="pay-part" style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;margin-top:6px;padding:8px;border:1px solid var(--brd2);border-radius:var(--r)">
+              <div class="fl" style="flex:0 0 130px"><label>Part {{xi+2}}</label><select v-model="x.paymentMode" class="fc" @change="pmSetMode(x,x.paymentMode)"><option value="cheque">Cheque</option><option value="bank">Bank transfer</option><option value="cash">Cash</option></select></div>
+              <div class="fl" v-if="x.paymentMode==='bank'" style="flex:1;min-width:140px"><label>Bank Account</label><select v-model="x.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <div class="fl" v-if="x.paymentMode==='cash'" style="flex:1;min-width:140px"><label>Cash Account</label><select v-model="x.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <template v-if="x.paymentMode==='cheque'">
+                <div class="fl" style="flex:0 0 110px"><label>Cheque No. *</label><input v-model="x.chequeNo" class="fc"/></div>
+                <div class="fl" style="flex:0 0 140px"><label>Cheque date</label><input v-model="x.chequeDate" type="date" class="fc"/></div>
+                <div class="fl" style="flex:0 0 100px"><label>Bank</label><input v-model="x.chequeBank" class="fc"/></div>
+              </template>
+              <div class="fl" style="flex:0 0 120px"><label>Amount *</label><input v-model="x.amount" type="number" step="0.01" min="0" class="fc" style="text-align:right"/></div>
+              <button type="button" class="btn btn-d btn-sm" style="margin-bottom:4px" @click="payExtra.splice(xi,1)" title="Remove this part">×</button>
+            </div>
+            </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <button type="button" class="btn btn-o btn-sm" @click="payExtra.push(newPayPart('cheque'))">+ Add cheque / transfer</button>
+          <span v-if="payExtra.length" style="font-size:12px" :class="payFirstPart>0?'':'cr'">Part 1 ({{payMode==='cheque'?'cheque':payMode==='bank'?'bank transfer':'cash'}}): <b class="mn">{{f(payFirstPart)}}</b> — what's left of the {{f(payAmt)}}</span>
+        </div>
       </template>
       <div class="fl"><label>Date</label><input v-model="payDate" type="date" class="fc"/></div>
     </div></div>
@@ -3251,6 +3294,27 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <div class="fl" v-if="nInv.paymentMode==='cheque'"><label>Drawer (if 3rd party)</label><input v-model="nInv.chequeDrawer" class="fc" placeholder="Blank = customer"/></div>
             <div class="fl"><label>Discount</label><input v-model="nInv.discount" @input="calcInv()" @blur="nInv.discount=+nInv.discount||0" type="number" step="0.01" class="fc" placeholder="0"/></div>
           </div>
+          <!-- More payment parts: other cheques / transfers / cash -->
+          <template v-if="nInv.type==='invoice'">
+            <div v-for="(x,xi) in (nInv.extraPays||[])" :key="xi">
+            <div class="pay-part" style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;margin-top:6px;padding:8px;border:1px solid var(--brd2);border-radius:var(--r)">
+              <div class="fl" style="flex:0 0 130px"><label>Part {{xi+2}}</label><select v-model="x.paymentMode" class="fc" @change="pmSetMode(x,x.paymentMode)"><option value="cheque">Cheque</option><option value="bank">Bank transfer</option><option value="cash">Cash</option></select></div>
+              <div class="fl" v-if="x.paymentMode==='bank'" style="flex:1;min-width:140px"><label>Bank Account</label><select v-model="x.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <div class="fl" v-if="x.paymentMode==='cash'" style="flex:1;min-width:140px"><label>Cash Account</label><select v-model="x.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <template v-if="x.paymentMode==='cheque'">
+                <div class="fl" style="flex:0 0 110px"><label>Cheque No. *</label><input v-model="x.chequeNo" class="fc"/></div>
+                <div class="fl" style="flex:0 0 140px"><label>Cheque date</label><input v-model="x.chequeDate" type="date" class="fc"/></div>
+                <div class="fl" style="flex:0 0 100px"><label>Bank</label><input v-model="x.chequeBank" class="fc"/></div>
+              </template>
+              <div class="fl" style="flex:0 0 120px"><label>Amount *</label><input v-model="x.amount" type="number" step="0.01" min="0" class="fc" style="text-align:right"/></div>
+              <button type="button" class="btn btn-d btn-sm" style="margin-bottom:4px" @click="nInv.extraPays.splice(xi,1)" title="Remove this part">×</button>
+            </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;margin:6px 0 10px;flex-wrap:wrap">
+              <button type="button" class="btn btn-o btn-sm" @click="addInvPayPart">+ Add cheque / transfer</button>
+              <span v-if="(nInv.extraPays||[]).length" style="font-size:12px" :class="invFirstPart>0?'':'cr'">Part 1 ({{nInv.paymentMode==='cheque'?'cheque':nInv.paymentMode==='bank'?'bank transfer':'cash'}}): <b class="mn">{{f(invFirstPart)}}</b> — what's left of the {{f(nInv.paid)}} received</span>
+            </div>
+          </template>
           <div class="fl"><label>Notes</label><textarea v-model="nInv.notes" class="fc" rows="2"></textarea></div>
         </div>
         <!-- TOTALS BOX -->

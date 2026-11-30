@@ -100,6 +100,7 @@ router.post('/:id/receipts', async (req, res) => {
   try {
     const rc = req.body.kind === 'refund' ? await receipts.recordRefund(req.params.id, req.body)
       : req.body.kind === 'payout' ? await receipts.recordPayout(req.params.id, req.body)
+      : Array.isArray(req.body.tenders) && req.body.tenders.length > 1 ? await receipts.recordMultiPayment(req.params.id, req.body)
       : await receipts.recordPayment(req.params.id, req.body);
     res.status(201).json(rc);
   } catch (err) { send(res, err, 500); }
