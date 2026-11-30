@@ -966,7 +966,16 @@ async function loadInvTypes(){try{invTypes.value=await api('GET','/invoice-types
 // ── IRD Gazette Numbering settings (Invoice Settings page) ──
 const irdSettings=ref({irdNumberingEnabled:false,irdBranchCode:'',preview:''});
 const irdSettingsErr=ref('');const savingIrd=ref(false);let _irdPreviewTimer=null;
-async function loadIrdSettings(){try{irdSettings.value=await api('GET','/settings');}catch(e){}}
+// Next numbers typed here (moving over from manual bills) are only sent when they were changed
+const numStd=ref({next:'',orig:'',err:'',ok:''});const irdSerialOrig=ref('');
+async function loadIrdSettings(){try{const r=await api('GET','/settings');irdSettings.value=r;
+  numStd.value={next:r.standardNextNumber||1,orig:r.standardNextNumber||1,err:'',ok:''};irdSerialOrig.value=r.irdNextSerial||'';}catch(e){}}
+async function saveStdNumbering(){
+  const s=numStd.value;s.err='';s.ok='';
+  const v=Number(s.next);if(!Number.isInteger(v)||v<1){s.err='Enter a whole number of 1 or more';return;}
+  try{await api('PUT','/settings',{invoiceStartNumber:v});await loadIrdSettings();
+    numStd.value.ok=numStd.value.next>v?'Saved. Invoices already go up to '+(numStd.value.next-1)+', so the next one is INV-'+String(numStd.value.next).padStart(4,'0')+'.':'Saved — the next invoice will be INV-'+String(v).padStart(4,'0')+'.';}
+  catch(e){s.err=e.message;}}
 function previewIrdNumber(){
   clearTimeout(_irdPreviewTimer);
   _irdPreviewTimer=setTimeout(async()=>{
@@ -979,7 +988,12 @@ function previewIrdNumber(){
 async function saveIrdSettings(){
   savingIrd.value=true;irdSettingsErr.value='';
   try{
-    const r=await api('PUT','/settings',{irdNumberingEnabled:irdSettings.value.irdNumberingEnabled,irdBranchCode:irdSettings.value.irdBranchCode});
+    const body={irdNumberingEnabled:irdSettings.value.irdNumberingEnabled,irdBranchCode:irdSettings.value.irdBranchCode};
+    const ser=irdSettings.value.irdNextSerial;
+    if(ser!==''&&ser!==undefined&&ser!==null&&String(ser)!==String(irdSerialOrig.value)){
+      if(!Number.isInteger(Number(ser))||Number(ser)<1){irdSettingsErr.value='Next serial must be a whole number of 1 or more';savingIrd.value=false;return;}
+      body.irdNextSerial=Number(ser);}
+    const r=await api('PUT','/settings',body);
     irdSettings.value=r;
     await loadIrdSettings();
   }catch(e){irdSettingsErr.value=e.message;}
@@ -1129,12 +1143,15 @@ function onCustChange(){
   if(!c){nInv.value.customerAddress='';nInv.value.customerPhone='';}
 }
 let _srchTimer=null;
-async function previewInvNo(typeId){
-  if(!typeId){invNoPreview.value='';return;}
+// Called from the type and date fields (it gets their change event, not the type): reads the form
+async function previewInvNo(){
+  const typeId=nInv.value&&nInv.value.invoiceType;
+  if(!typeId||nInv.value.type==='proforma'){invNoPreview.value='';return;}
   try{
-    const it=invTypes.value.find(t=>t._id===typeId);
-    if(it){invNoPreview.value=(it.prefix||'INV')+'-'+new Date().toLocaleDateString('en-GB').split('/').reverse().join('/')+'-XXXX';}
-  }catch(e){}
+    // The number the next invoice of this type would get on the invoice's date (taken for real on save)
+    const r=await api('POST','/invoice-types/'+typeId+'/preview',{date:nInv.value&&nInv.value.date});
+    invNoPreview.value=r.preview||'';
+  }catch(e){invNoPreview.value='';}
 }
 function addFirstProd(){
   if(iSrchRes.value.length>0){addProdToInv(iSrchRes.value[0]);iSrch.value='';iSrchRes.value=[];}
@@ -1551,8 +1568,14 @@ async function undoTxSettle(s){
   try{await api('DELETE','/tax/settle/'+s._id);loadTxAccs();}catch(e){alert(e.message);}
 }
 function txAccStatement(r){openTbAccount({account:r.account,type:r.type,opening:-r.opening},txAccTo.value);}
-function openInvType(t){eInvType.value=t?{...t}:{name:'',prefix:'',resetCycle:'daily',padLength:4,notes:'',useIrdNumbering:true};mErr.value='';loadIrdSettings();mInvType.value=true;}
-async function saveInvType(){if(!eInvType.value.name||!eInvType.value.prefix){mErr.value='Name and prefix required';return;}saving.value=true;mErr.value='';try{if(eInvType.value._id)await api('PUT','/invoice-types/'+eInvType.value._id,eInvType.value);else await api('POST','/invoice-types',eInvType.value);mInvType.value=false;loadInvTypes();}catch(e){mErr.value=e.message;}saving.value=false;}
+function openInvType(t){eInvType.value=t?{...t,yearStart:t.yearStart||'january',nextNumber:t.nextNumber||1}:{name:'',prefix:'',resetCycle:'daily',yearStart:'january',padLength:4,notes:'',useIrdNumbering:true,nextNumber:1};mErr.value='';loadIrdSettings();mInvType.value=true;}
+// Number the next invoice of this type gets, as it will look today
+const invTypePreview=computed(()=>{const t=eInvType.value||{};const nx=Number(t.nextNumber);return (t.prefix||'PREFIX')+'-'+todayStr+'-'+String(Number.isInteger(nx)&&nx>0?nx:1).padStart(+t.padLength||4,'0');});
+const cycleLabel=t=>t.resetCycle==='yearly'?(t.yearStart==='april'?'yearly (1 Apr – 31 Mar)':'yearly (1 Jan – 31 Dec)'):t.resetCycle;
+async function saveInvType(){if(!eInvType.value.name||!eInvType.value.prefix){mErr.value='Name and prefix required';return;}
+  const nx=Number(eInvType.value.nextNumber);if(!Number.isInteger(nx)||nx<1){mErr.value='Next number must be a whole number of 1 or more';return;}
+  const body={...eInvType.value,nextNumber:nx};delete body.nextPreview;delete body.lastCounter;delete body.periodKey;delete body.lastResetDate;
+  saving.value=true;mErr.value='';try{if(eInvType.value._id)await api('PUT','/invoice-types/'+eInvType.value._id,body);else await api('POST','/invoice-types',body);mInvType.value=false;loadInvTypes();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delInvType(id){if(!confirm('Delete?'))return;try{await api('DELETE','/invoice-types/'+id);loadInvTypes();}catch(e){alert(e.message);}}
 function openLoc(l){eLoc.value=l?{...l}:{name:'',code:'',description:''};mLoc.value=true;}
 async function saveLoc(){if(!eLoc.value.name){alert('Name required');return;}saving.value=true;try{if(eLoc.value._id)await api('PUT','/locations/'+eLoc.value._id,eLoc.value);else await api('POST','/locations',eLoc.value);mLoc.value=false;loadLocs();}catch(e){alert(e.message);}saving.value=false;}
@@ -2087,7 +2110,7 @@ txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
 loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
-irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,
+irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,numStd,saveStdNumbering,invTypePreview,cycleLabel,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,
   amountInWords,lineStockWarning,
   invoiceLayout,saveInvoiceLayout,layoutDragStart,layoutDragOver,layoutDrop,layoutMoveUp,layoutMoveDown,SECTION_LABELS,

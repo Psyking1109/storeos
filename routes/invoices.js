@@ -13,6 +13,7 @@ const Cheque      = require('../models/Cheque');
 const BankStatementLine = require('../models/BankStatementLine');
 const CustomerReceipt = require('../models/CustomerReceipt');
 const { buildIrdNumber } = require('../utils/irdNumbering');
+const numbering = require('../utils/invoiceNumbering');
 const { loadTaxMap, saleTaxRows } = require('../utils/taxAccounts');
 const { requirePermission } = require('../middleware/auth');
 // Invoices, Proformas and Undelivered each have their own switch (Users screen)
@@ -29,12 +30,23 @@ async function generateProformaNumber(type) {
 }
 
 async function generateInvoiceNumber(typeId, date) {
+  // A starting number typed in Invoice Settings can land on a number an older (manual or imported)
+  // invoice already has: skip over any number that is taken rather than fail on save
+  for (let i = 0; i < 200; i++) {
+    const no = await nextInvoiceNumber(typeId, date, i);
+    if (!(await Invoice.exists({ invoiceNo: no }))) return no;
+  }
+  throw new Error('Could not find a free invoice number — check the next number in Invoice Settings');
+}
+
+async function nextInvoiceNumber(typeId, date, attempt = 0) {
   // ── Optional IRD Gazette numbering (YYMMM_QQQQ_XXXXX) — only applies to final Invoices, only when
   // the global setting is enabled AND the selected Invoice Type has it turned on (default: on) ──
   const settings = await Settings.getSingleton();
   let useIrd = true;
+  let typeDoc = null;
   if (typeId) {
-    const typeDoc = await InvoiceType.findById(typeId);
+    typeDoc = await InvoiceType.findById(typeId);
     if (typeDoc && typeDoc.useIrdNumbering === false) useIrd = false;
   }
   if (settings.irdNumberingEnabled && settings.irdBranchCode && useIrd) {
@@ -45,32 +57,16 @@ async function generateInvoiceNumber(typeId, date) {
     return num;
   }
 
-  // ── Existing default numbering (unchanged) ──
-  if (!typeId) {
+  // ── Standard numbering INV-0001: one after the last, or the starting number set in Invoice Settings ──
+  if (!typeId || !typeDoc) {
     // Only real INV-#### invoices: a credit note (RET-INV-0001) or proforma (PRO-0001) created
     // in between used to give "INV-0NaN" or reuse an existing number
     const last = await Invoice.findOne({ invoiceType: null, type: { $nin: ['proforma', 'credit_note'] }, invoiceNo: /^INV-\d+$/ }).sort({ createdAt: -1 });
-    const n = last ? parseInt(last.invoiceNo.split('-')[1] || 0) + 1 : 1;
+    const n = Math.max(last ? parseInt(last.invoiceNo.split('-')[1] || 0) + 1 : 1, Number(settings.invoiceStartNumber) || 1) + attempt;
     return `INV-${String(n).padStart(4,'0')}`;
   }
-  const type = await InvoiceType.findById(typeId);
-  if (!type) return `INV-0001`;
-  const d = date ? new Date(date) : new Date();
-  const dd = String(d.getDate()).padStart(2,'0');
-  const mm = String(d.getMonth()+1).padStart(2,'0');
-  const yy = d.getFullYear();
-  const dateStr = `${dd}/${mm}/${yy}`;
-  // Determine if counter should reset
-  let reset = false;
-  const lastDate = type.lastResetDate ? new Date(type.lastResetDate) : null;
-  if (type.resetCycle === 'daily'   && (!lastDate || lastDate.toDateString() !== d.toDateString())) reset = true;
-  if (type.resetCycle === 'monthly' && (!lastDate || lastDate.getMonth() !== d.getMonth() || lastDate.getFullYear() !== d.getFullYear())) reset = true;
-  if (type.resetCycle === 'yearly'  && (!lastDate || lastDate.getFullYear() !== d.getFullYear())) reset = true;
-  const counter = reset ? 1 : (type.lastCounter || 0) + 1;
-  type.lastCounter = counter;
-  type.lastResetDate = d;
-  await type.save();
-  return `${type.prefix}-${dateStr}-${String(counter).padStart(type.padLength || 4, '0')}`;
+  // ── Invoice Type numbering PREFIX-DD/MM/YYYY-0001 with its reset cycle (utils/invoiceNumbering.js) ──
+  return numbering.takeNumber(typeDoc._id, date);
 }
 
 function calcTaxes(items, taxInclusive) {
@@ -731,3 +727,4 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
 });
 
 module.exports = router;
+module.exports.generateInvoiceNumber = generateInvoiceNumber;   // for tests

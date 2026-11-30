@@ -14,8 +14,11 @@ const invoiceTypeSchema = new mongoose.Schema({
   name:          { type: String, required: true, trim: true },
   prefix:        { type: String, required: true, trim: true },
   resetCycle:    { type: String, enum: ['never','daily','monthly','yearly'], default: 'daily' },
+  // Yearly reset: 'january' = calendar year (1 Jan–31 Dec), 'april' = financial year (1 Apr–31 Mar)
+  yearStart:     { type: String, enum: ['january','april'], default: 'january' },
   lastCounter:   { type: Number, default: 0 },
   lastResetDate: { type: String, default: '' },
+  periodKey:     { type: String, default: '' },   // the period lastCounter is counting (utils/invoiceNumbering.js)
   padLength:     { type: Number, default: 4 },
   taxConfig:     [taxConfigSchema],   // taxes attached to this invoice type
   active:        { type: Boolean, default: true },

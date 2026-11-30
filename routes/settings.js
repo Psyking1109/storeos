@@ -1,6 +1,7 @@
 const router   = require('express').Router();
 const Settings = require('../models/Settings');
 const Counter  = require('../models/Counter');
+const Invoice  = require('../models/Invoice');
 const LedgerAccount = require('../models/LedgerAccount');
 const { buildIrdNumber } = require('../utils/irdNumbering');
 
@@ -18,9 +19,23 @@ router.get('/', async (req, res) => {
       const nextSerial = (counterDoc?.seq || 0) + 1;
       preview = buildIrdNumber(new Date(), previewBranch, String(nextSerial).padStart(5, '0'));
     }
-    res.json({ ...settings.toObject(), preview });
+    res.json({ ...settings.toObject(), preview, ...(await numberingInfo(settings)) });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+// The next standard number (INV-0001) and the next IRD serial, for Invoice Settings
+async function numberingInfo(settings) {
+  const last = await Invoice.findOne({ invoiceType: null, type: { $nin: ['proforma', 'credit_note'] }, invoiceNo: /^INV-\d+$/ }).sort({ createdAt: -1 }).select('invoiceNo').lean();
+  const afterLast = last ? parseInt(last.invoiceNo.split('-')[1] || 0) + 1 : 1;
+  const out = { standardNextNumber: Math.max(afterLast, Number(settings.invoiceStartNumber) || 1), standardAfterLast: afterLast };
+  if (settings.irdBranchCode) out.irdNextSerial = ((await Counter.findById(`ird:${settings.irdBranchCode}`))?.seq || 0) + 1;
+  return out;
+}
+function wholeNumber(v, label) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1) { const e = new Error(`${label} must be a whole number of 1 or more`); e.status = 400; throw e; }
+  return n;
+}
 
 // PUT update settings — accepts IRD fields and/or company fields independently
 const { effectivePermissions } = require('../middleware/auth');
@@ -32,7 +47,7 @@ router.put('/', async (req, res) => {
     // Invoice numbering and layout belong to Invoice Settings; company details are admin only
     const eff = effectivePermissions(req.user);
     const touches = keys => keys.some(k => req.body[k] !== undefined);
-    if (touches(['irdNumberingEnabled', 'irdBranchCode', 'invoiceLayout']) && !eff.invoiceSettings)
+    if (touches(['irdNumberingEnabled', 'irdBranchCode', 'invoiceLayout', 'invoiceStartNumber', 'irdNextSerial']) && !eff.invoiceSettings)
       return res.status(403).json({ error: 'You don\'t have access to Invoice Settings.' });
     if (touches(COMPANY_FIELDS) && !eff.companySettings)
       return res.status(403).json({ error: 'You don\'t have access to Company settings.' });
@@ -52,6 +67,13 @@ router.put('/', async (req, res) => {
       update.irdBranchCode = clean;
     }
 
+    // Starting numbers when moving over from manual bills (checked before anything is saved)
+    if (req.body.invoiceStartNumber !== undefined && req.body.invoiceStartNumber !== '' && req.body.invoiceStartNumber !== null)
+      update.invoiceStartNumber = wholeNumber(req.body.invoiceStartNumber, 'Next invoice number');
+    let irdSerial = null;
+    if (req.body.irdNextSerial !== undefined && req.body.irdNextSerial !== '' && req.body.irdNextSerial !== null)
+      irdSerial = wholeNumber(req.body.irdNextSerial, 'Next IRD serial');
+
     // Company fields (only update fields present in body)
     if (req.body.logoData !== undefined && req.body.logoData.length > 1400000) {
       return res.status(400).json({ error: 'Logo image is too large. Maximum size is 1 MB.' });
@@ -68,6 +90,10 @@ router.put('/', async (req, res) => {
     }
 
     const settings = await Settings.findByIdAndUpdate('global', update, { new: true, upsert: true });
+    if (irdSerial !== null) {
+      if (!settings.irdBranchCode) return res.status(400).json({ error: 'Set the branch code before the next IRD serial' });
+      await Counter.findByIdAndUpdate(`ird:${settings.irdBranchCode}`, { $set: { seq: irdSerial - 1 } }, { upsert: true });
+    }
 
     // Include next-invoice-number preview (same as GET handler, for IRD settings page)
     const previewBranch = settings.irdBranchCode;
@@ -77,8 +103,8 @@ router.put('/', async (req, res) => {
       const nextSerial = (counterDoc?.seq || 0) + 1;
       preview = buildIrdNumber(new Date(), previewBranch, String(nextSerial).padStart(5, '0'));
     }
-    res.json({ ...settings.toObject(), preview });
-  } catch (err) { res.status(400).json({ error: err.message }); }
+    res.json({ ...settings.toObject(), preview, ...(await numberingInfo(settings)) });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 module.exports = router;

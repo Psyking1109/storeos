@@ -6,6 +6,8 @@ const settingsSchema = new mongoose.Schema({
   // ── IRD Gazette Extraordinary No. 2463/05 invoice numbering (optional, off by default) ──
   irdNumberingEnabled: { type: Boolean, default: false },
   irdBranchCode:       { type: String, default: '', trim: true, uppercase: true },
+  // Standard INV-0001 numbering: the lowest number the next invoice may get (moving over from manual bills)
+  invoiceStartNumber:  { type: Number, default: 1, min: 1 },
   // ── Company / Supplier details ──
   companyName: { type: String, default: '' },
   tin:         { type: String, default: '' },

@@ -1,53 +1,58 @@
 const router = require('express').Router();
 const mongoose = require('mongoose');
 const InvoiceType = require('../models/InvoiceType');
+const Settings = require('../models/Settings');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 
-// Generate next invoice number for a given type + date
-async function generateInvoiceNumber(typeId, date) {
-  const type = await InvoiceType.findById(typeId);
-  if (!type) throw new Error('Invoice type not found');
+const numbering = require('../utils/invoiceNumbering');
 
-  const d = new Date(date || Date.now());
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = String(d.getFullYear());
-
-  // Build reset key based on cycle
-  let resetKey = '';
-  if (type.resetCycle === 'daily')   resetKey = `${yyyy}${mm}${dd}`;
-  if (type.resetCycle === 'monthly') resetKey = `${yyyy}${mm}`;
-  if (type.resetCycle === 'yearly')  resetKey = `${yyyy}`;
-  if (type.resetCycle === 'never')   resetKey = 'never';
-
-  // Reset counter if cycle rolled over
-  if (type.lastResetDate !== resetKey) {
-    type.lastCounter = 0;
-    type.lastResetDate = resetKey;
-  }
-  type.lastCounter += 1;
-  await type.save();
-
-  const counter = String(type.lastCounter).padStart(type.padLength || 4, '0');
-  return `${type.prefix}-${dd}/${mm}/${yyyy}-${counter}`;
+// The counter is moved only by invoices and by "Next number" — never by a form sending back what it loaded
+const COUNTER_FIELDS = ['_id', 'lastCounter', 'lastResetDate', 'periodKey', 'nextNumber', 'createdAt', 'updatedAt'];
+function clean(body) { const b = { ...body }; for (const k of COUNTER_FIELDS) delete b[k]; return b; }
+// What the screens show: the number the next invoice dated today would get
+function withNext(t) {
+  const o = t.toObject ? t.toObject() : { ...t };
+  const { counter } = numbering.nextCounter(o, new Date());
+  o.nextNumber = counter;
+  o.nextPreview = numbering.format(o, new Date(), counter);
+  return o;
 }
 
 router.get('/', requireAuth, async (req, res) => {
-  try { res.json(await InvoiceType.find({ active: true }).sort({ name: 1 })); }
+  try { res.json((await InvoiceType.find({ active: true }).sort({ name: 1 })).map(withNext)); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// body may carry nextNumber: the number the next invoice should get (moving over from manual bills)
 router.post('/', requireAuth, requirePermission('invoiceSettings'), async (req, res) => {
   try {
-    const t = new InvoiceType(req.body);
+    const t = new InvoiceType(clean(req.body));
+    t.periodKey = numbering.periodKey(t, new Date());
+    if (req.body.nextNumber !== undefined && req.body.nextNumber !== '' && req.body.nextNumber !== null)
+      numbering.setNextNumber(t, req.body.nextNumber);
     await t.save();
-    res.status(201).json(t);
-  } catch (err) { res.status(400).json({ error: err.message }); }
+    res.status(201).json(withNext(t));
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 router.put('/:id', requireAuth, requirePermission('invoiceSettings'), async (req, res) => {
-  try { res.json(await InvoiceType.findByIdAndUpdate(req.params.id, req.body, { new: true })); }
-  catch (err) { res.status(400).json({ error: err.message }); }
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const t = await InvoiceType.findById(req.params.id);
+    if (!t) return res.status(404).json({ error: 'Not found' });
+    const before = numbering.nextCounter(t, new Date());
+    const oldCycle = `${t.resetCycle}/${t.yearStart}`;
+    Object.assign(t, clean(req.body));
+    if (req.body.nextNumber !== undefined && req.body.nextNumber !== '' && req.body.nextNumber !== null && Number(req.body.nextNumber) !== before.counter) {
+      numbering.setNextNumber(t, req.body.nextNumber);
+    } else if (`${t.resetCycle}/${t.yearStart}` !== oldCycle) {
+      // Reset setting changed: keep counting from where it is; it restarts at the next new period
+      t.lastCounter = before.counter - 1;
+      t.periodKey = numbering.periodKey(t, new Date());
+    }
+    await t.save();
+    res.json(withNext(t));
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 router.delete('/:id', requireAuth, requirePermission('invoiceSettings'), async (req, res) => {
@@ -61,15 +66,12 @@ router.post('/:id/preview', requireAuth, async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const type = await InvoiceType.findById(req.params.id);
     if (!type) return res.status(404).json({ error: 'Not found' });
-    const d = new Date(req.body.date || Date.now());
-    const dd = String(d.getDate()).padStart(2, '0');
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const yyyy = String(d.getFullYear());
-    const nextCounter = (type.lastCounter || 0) + 1;
-    const counter = String(nextCounter).padStart(type.padLength || 4, '0');
-    res.json({ preview: `${type.prefix}-${dd}/${mm}/${yyyy}-${counter}` });
+    // IRD Gazette numbering takes over when it is on and this type uses it: no type preview then
+    const settings = await Settings.getSingleton();
+    if (settings.irdNumberingEnabled && settings.irdBranchCode && type.useIrdNumbering !== false) return res.json({ preview: '' });
+    const date = req.body.date || new Date();
+    res.json({ preview: numbering.format(type, date, numbering.nextCounter(type, date).counter) });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 module.exports = router;
-module.exports.generateInvoiceNumber = generateInvoiceNumber;

@@ -1279,22 +1279,37 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 <template v-if="pg==='invt'">
   <div class="topbar"><h2>Invoice Settings</h2><div class="tba"><button class="btn btn-p" @click="openInvType()">+ New Type</button></div></div>
   <div class="content">
-    <div class="al al-i" style="margin-bottom:14px">Invoice numbers are auto-generated as: <strong>PREFIX-DD/MM/YYYY-0001</strong>. Counter resets daily/monthly/yearly or never.</div>
+    <div class="al al-i" style="margin-bottom:14px">Invoice numbers are auto-generated as: <strong>PREFIX-DD/MM/YYYY-0001</strong>. Counter resets daily, monthly, yearly (1 Jan–31 Dec or 1 Apr–31 Mar) or never. Moving over from manual bills? Set each type's <strong>Next number</strong> (Edit) so StoreOS carries on from your last bill.</div>
     <div class="card"><div class="tw"><table>
-      <thead><tr><th>Name</th><th>Prefix</th><th>Reset Cycle</th><th>Last Counter</th><th>Example</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Prefix</th><th>Reset Cycle</th><th>Next No.</th><th>Next invoice (today)</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
         <tr v-for="t in invTypes" :key="t._id">
           <td style="font-weight:600;color:var(--txt)">{{t.name}}</td>
           <td class="mn ca fw">{{t.prefix}}</td>
-          <td class="mn cm" style="font-size:11px">{{t.resetCycle}}</td>
-          <td class="mn">{{t.lastCounter}}</td>
-          <td class="mn cm" style="font-size:11px">{{t.prefix}}-{{todayStr}}-{{String((t.lastCounter||0)+1).padStart(t.padLength||4,'0')}}</td>
+          <td class="mn cm" style="font-size:11px">{{cycleLabel(t)}}</td>
+          <td class="mn">{{t.nextNumber}}</td>
+          <td class="mn cm" style="font-size:11px">{{t.nextPreview}}</td>
           <td><span class="badge" :class="t.active?'bact':'bina'">{{t.active?'Active':'Inactive'}}</span></td>
           <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openInvType(t)">Edit</button><button class="btn btn-d btn-sm" @click="delInvType(t._id)">Del</button></div></td>
         </tr>
         <tr v-if="!invTypes.length"><td colspan="7" class="emp"><div class="eic">🔢</div><div>No invoice types. Create one to get custom invoice numbers.</div></td></tr>
       </tbody>
     </table></div></div>
+
+    <!-- Standard numbering (invoices with no Invoice Type) -->
+    <div class="card" style="margin-top:18px">
+      <div class="ch"><h3>Standard Invoice Numbers (INV-0001)</h3></div>
+      <div class="cb">
+        <div style="font-size:12px;color:var(--tx3);margin-bottom:12px">Used for invoices with the "Standard" invoice type. Moving over from manual bills? Enter the number your next bill should have — e.g. if your last manual bill was 1250, enter 1251.</div>
+        <div class="fr">
+          <div class="fl"><label>Next invoice number</label><input v-model="numStd.next" type="number" min="1" step="1" class="fc"/></div>
+          <div class="fl"><label>Next invoice will be</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">INV-{{String(Math.max(1,Math.floor(n(numStd.next))||1)).padStart(4,'0')}}</div></div>
+        </div>
+        <div style="margin-top:12px"><button class="btn btn-p" @click="saveStdNumbering" :disabled="String(numStd.next)===String(numStd.orig)">Save</button></div>
+        <div v-if="numStd.err" class="al al-d" style="margin-top:10px">{{numStd.err}}</div>
+        <div v-if="numStd.ok" class="al al-s" style="margin-top:10px">{{numStd.ok}}</div>
+      </div>
+    </div>
 
     <!-- IRD Gazette Numbering (optional, off by default) -->
     <div class="card" style="margin-top:18px">
@@ -1315,6 +1330,10 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <div class="fl">
             <label>Branch / Unit Code (QQQQ)</label>
             <input v-model="irdSettings.irdBranchCode" @input="previewIrdNumber" class="fc" placeholder="e.g. HQ01" style="text-transform:uppercase"/>
+          </div>
+          <div class="fl" v-if="irdSettings.irdNextSerial!==undefined">
+            <label>Next serial (XXXXX)</label>
+            <input v-model="irdSettings.irdNextSerial" type="number" min="1" step="1" class="fc" placeholder="1"/>
           </div>
           <div class="fl">
             <label>Next Invoice Number Preview</label>
@@ -2654,12 +2673,23 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             </select>
           </div>
         </div>
-        <div class="fl"><label>Reset Counter</label>
-          <select v-model="eInvType.resetCycle" class="fc">
-            <option value="daily">Daily</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="never">Never (continuous)</option>
-          </select>
+        <div class="fr">
+          <div class="fl"><label>Reset Counter</label>
+            <select v-model="eInvType.resetCycle" class="fc">
+              <option value="daily">Daily</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option><option value="never">Never (continuous)</option>
+            </select>
+          </div>
+          <div class="fl" v-if="eInvType.resetCycle==='yearly'"><label>Year runs</label>
+            <select v-model="eInvType.yearStart" class="fc">
+              <option value="january">1 January – 31 December</option><option value="april">1 April – 31 March (financial year)</option>
+            </select>
+          </div>
         </div>
-        <div class="fl" v-if="eInvType.prefix"><label>Preview</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{eInvType.prefix||'PREFIX'}}-{{todayStr}}-{{String(1).padStart(eInvType.padLength||4,'0')}}</div></div>
+        <div class="fr">
+          <div class="fl"><label>Next number <span style="font-size:10px;color:var(--tx3)">— continuing from manual bills? enter your last bill no. + 1</span></label><input v-model="eInvType.nextNumber" type="number" min="1" step="1" class="fc"/></div>
+          <div class="fl"><label>Next invoice will be</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{invTypePreview}}</div></div>
+        </div>
+        <div v-if="eInvType.resetCycle!=='never'" style="font-size:11px;color:var(--tx3);margin-top:-4px">The counter goes back to 1 at the start of each new {{eInvType.resetCycle==='daily'?'day':eInvType.resetCycle==='monthly'?'month':eInvType.yearStart==='april'?'financial year (1 April)':'year (1 January)'}}.</div>
         <div class="fl" v-if="irdSettings.irdNumberingEnabled" style="flex-direction:row;align-items:center;gap:8px;margin-top:2px">
           <input type="checkbox" v-model="eInvType.useIrdNumbering" id="typeUseIrdChk" style="width:16px;height:16px"/>
           <label for="typeUseIrdChk" style="margin:0;font-size:12px">Use IRD Gazette numbering format for invoices created under this type</label>
