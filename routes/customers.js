@@ -98,7 +98,9 @@ router.get('/:id/receipts', async (req, res) => {
 });
 router.post('/:id/receipts', async (req, res) => {
   try {
-    const rc = req.body.kind === 'refund' ? await receipts.recordRefund(req.params.id, req.body) : await receipts.recordPayment(req.params.id, req.body);
+    const rc = req.body.kind === 'refund' ? await receipts.recordRefund(req.params.id, req.body)
+      : req.body.kind === 'payout' ? await receipts.recordPayout(req.params.id, req.body)
+      : await receipts.recordPayment(req.params.id, req.body);
     res.status(201).json(rc);
   } catch (err) { send(res, err, 500); }
 });

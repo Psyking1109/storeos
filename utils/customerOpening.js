@@ -146,6 +146,7 @@ function withOpening(c) {
   o.openingBalance = r2(o.openingBalance);
   o.openingDue = openingDue(o);
   o.advance = r2(o.advance);
+  o.held = r2(o.held);
   return o;
 }
 

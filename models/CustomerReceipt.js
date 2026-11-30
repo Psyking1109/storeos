@@ -5,9 +5,10 @@ const mongoose = require('mongoose');
 //            what was applied is kept as an advance (credit for later bills) or given back as change.
 //            paymentMode 'advance' = bills paid from advance credit they already have (no new money)
 //   refund   money paid back to the customer for credit they have (a return on a paid bill, a
-//            negative opening balance, or advance credit)
+//            negative opening balance, advance credit, or money held for charges that wasn't needed)
+//   payout   money held for their charges, paid out for that use (transport, labour…)
 const allocationSchema = new mongoose.Schema({
-  kind:      { type: String, enum: ['invoice', 'opening', 'advance'], required: true },
+  kind:      { type: String, enum: ['invoice', 'opening', 'advance', 'held'], required: true },
   invoice:   { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
   invoiceNo: { type: String, default: '' },
   amount:    { type: Number, required: true },
@@ -22,8 +23,8 @@ const moneySchema = {
 };
 
 const customerReceiptSchema = new mongoose.Schema({
-  receiptNo:    { type: String, required: true, unique: true },   // RCPT-0001 / RFND-0001
-  kind:         { type: String, enum: ['payment', 'refund'], required: true },
+  receiptNo:    { type: String, required: true, unique: true },   // RCPT-0001 / RFND-0001 / HPAY-0001
+  kind:         { type: String, enum: ['payment', 'refund', 'payout'], required: true },
   customer:     { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true },
   customerName: { type: String, default: '' },
   date:         { type: Date, required: true },
@@ -34,6 +35,9 @@ const customerReceiptSchema = new mongoose.Schema({
   allocations:  [allocationSchema],
   change:       { amount: { type: Number, default: 0 }, ...moneySchema },   // payment only: given back
   advance:      { type: Number, default: 0 },   // payment only: kept as advance credit
+  held:         { type: Number, default: 0 },   // payment only: held to pay charges for them
+  heldFor:      { type: String, default: '' },  // what it is for (payment), or what was paid (payout)
+  paidTo:       { type: String, default: '' },  // payout only: who was paid (driver, labourers…)
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });

@@ -22,6 +22,9 @@ const customerSchema = new mongoose.Schema({
   }],
   // Money they paid in advance and haven't used yet (overpayments kept); it is part of `balance` as a minus
   advance: { type: Number, default: 0 },
+  // Money they gave us to pay charges for them (transport, labour…) and not paid out yet. Not part of
+  // `balance`: it is not for their bills (books: Customer Funds Held, a liability)
+  held:    { type: Number, default: 0 },
   notes:   { type: String, default: '' },
   active:  { type: Boolean, default: true }
 }, { timestamps: true });

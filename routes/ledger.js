@@ -200,7 +200,17 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     // Refunds paid to customers in cash, change given back from a till, and advances (utils/customerReceipts.js)
     const refundCash = await Ledger.find({ date: df, accountType: 'cash', account: { $in: cashNames },
       $or: [{ sourceType: 'invoice', credit: { $gt: 0 } }, { sourceType: 'receipt' }] }).lean();
-    const refOut = refundCash.filter(r => r.credit > 0), refIn = refundCash.filter(r => r.debit > 0);
+    // Money held to pay customers' charges (transport, labour…) is shown on its own lines
+    const isHeld = r => r.sourceType === 'receipt' && (r.narration === 'held' || r.narration === 'held-out');
+    const heldIn = refundCash.filter(r => isHeld(r) && r.debit > 0), heldOut = refundCash.filter(r => isHeld(r) && r.credit > 0);
+    if (heldIn.length)
+      credit({ type: 'collection', label: `Received to Pay Customers' Charges — transport, labour… (${heldIn.length})`, credit: heldIn.reduce((s, r) => s + r.debit, 0),
+        items: heldIn.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit })) });
+    if (heldOut.length)
+      debit({ type: 'expense', label: `Customers' Charges Paid Out / Held Money Returned (${heldOut.length})`, debit: heldOut.reduce((s, r) => s + r.credit, 0), count: heldOut.length,
+        items: heldOut.map(r => ({ ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit })) });
+    const rest = refundCash.filter(r => !isHeld(r));
+    const refOut = rest.filter(r => r.credit > 0), refIn = rest.filter(r => r.debit > 0);
     if (refOut.length)
       debit({ type: 'expense', label: `Refunds / Change Paid to Customers (${refOut.length})`, debit: refOut.reduce((s, r) => s + r.credit, 0), count: refOut.length,
         items: refOut.map(r => ({ ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit })) });
