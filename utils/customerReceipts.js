@@ -1,12 +1,17 @@
-// Customer payments spread over several bills, and refunds (Customers → Payment).
+// Customer payments spread over several bills, advances, change and refunds (Customers → Payment).
 //
 // Every part is posted exactly as the older one-invoice payment was, so statements, the Daily Report,
 // till statements and invoice screens treat it the same way:
 //   payment on an invoice   Dr the till / bank / Cr Accounts Receivable   sourceType 'invoice', sourceId the invoice
 //   refund on an invoice    Dr Accounts Receivable / Cr the till / bank   (the invoice was over-settled by a return)
 //   opening balance         via utils/customerOpening.js (sourceType 'customer')
+//   overpayment kept        Dr the till / bank / Cr Accounts Receivable   sourceType 'receipt', narration 'advance'
+//                           → Customer.advance goes up and the customer's balance goes below zero (credit)
+//   advance paid back       Dr Accounts Receivable / Cr the till / bank   sourceType 'receipt', narration 'advance-refund'
 //   change given back       Dr the account it came into / Cr the account it went out of
-//                           sourceType 'receipt', sourceId the receipt — never touches the customer
+//                           sourceType 'receipt', narration 'change' — never touches the customer
+//   bills paid from advance no money moves and Accounts Receivable is on both sides, so nothing is posted:
+//                           the bills' paid amount goes up and Customer.advance comes down
 // Invoice rows carry narration 'receipt:<id>' so the receipt can be undone exactly.
 const mongoose        = require('mongoose');
 const Customer        = require('../models/Customer');
@@ -22,6 +27,7 @@ const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const EPS = 0.004;
 function fail(msg, status = 400) { const e = new Error(msg); e.status = status; throw e; }
 const MODEL = { cash: CashAccount, bank: BankAccount };
+const AR = { account: 'Accounts Receivable', accountType: 'receivable' };
 
 async function loadCustomer(id) {
   if (!mongoose.isValidObjectId(id)) fail('Invalid ID format');
@@ -39,8 +45,9 @@ async function moneyAccount(src, what) {
   if (!acc) fail(`Select the ${mode} account for ${what}`);
   return { mode, acc };
 }
-const moneyFields = ({ mode, acc }) => ({ paymentMode: mode, cashAccount: mode === 'cash' ? acc._id : undefined,
-  bankAccount: mode === 'bank' ? acc._id : undefined, accountName: acc.name });
+const moneyFields = m => m ? { paymentMode: m.mode, cashAccount: m.mode === 'cash' ? m.acc._id : undefined,
+  bankAccount: m.mode === 'bank' ? m.acc._id : undefined, accountName: m.acc.name }
+  : { paymentMode: 'advance', accountName: 'Advance credit' };
 
 function parseDate(v) {
   if (!v) return new Date();
@@ -49,37 +56,39 @@ function parseDate(v) {
   return d;
 }
 
-// Bills still owed (positive) and credit the customer has (negative), oldest first
+// Bills still owed (positive), credit the customer has (negative), and unused advance — oldest first
 async function openItems(customerId) {
   const c = await loadCustomer(customerId);
   const invs = await Invoice.find({ customer: c._id, type: 'invoice' }).sort({ date: 1, createdAt: 1 })
     .select('invoiceNo date dueDate total paid credited balance').lean();
   const row = i => ({ _id: i._id, invoiceNo: i.invoiceNo, date: i.date, dueDate: i.dueDate, total: r2(i.total),
     paid: r2(i.paid), credited: r2(i.credited), balance: r2(i.balance) });
-  const due = openingDue(c);
   return {
     customer: { _id: c._id, name: c.name, balance: r2(c.balance) },
-    openingDue: due,
+    openingDue: openingDue(c),
     openingDate: c.openingBalanceDate || c.createdAt,
+    advance: r2(c.advance),
     owed: invs.filter(i => i.balance > EPS).map(row),
     credits: invs.filter(i => i.balance < -EPS).map(row),
   };
 }
 
-// Check the bills picked: [{ invoice: id } | { opening: true }, amount]. `side` +1 = they owe (payment), −1 = credit (refund)
-async function checkAllocations(c, list, side) {
-  if (!Array.isArray(list) || !list.length) fail(side > 0 ? 'Pick at least one bill to pay' : 'Pick at least one credit to refund');
+// Check the lines picked: [{ invoice: id } | { opening: true } | { advance: true }, amount].
+// `side` +1 = what they owe (payment), −1 = credit they have (refund). Empty is allowed when `allowNone`.
+async function checkAllocations(c, list, side, allowNone) {
   const seen = new Set(), out = [];
-  for (const a of list) {
+  for (const a of Array.isArray(list) ? list : []) {
     const amount = r2(a && a.amount);
     if (!(amount > 0)) continue;   // an untouched row
-    if (a.opening) {
-      if (seen.has('opening')) fail('The opening balance is listed twice');
-      seen.add('opening');
-      const due = openingDue(c) * side;
-      if (!(due > EPS)) fail(side > 0 ? 'Nothing is owed on the opening balance' : 'There is no opening credit to refund');
-      if (amount > due + EPS) fail(`Only ${due.toFixed(2)} is open on the opening balance`);
-      out.push({ kind: 'opening', amount });
+    if (a.opening || a.advance) {
+      const key = a.opening ? 'opening' : 'advance';
+      if (seen.has(key)) fail(`The ${key} line is listed twice`);
+      seen.add(key);
+      if (a.advance && side > 0) fail('Advance credit can\'t be paid for — use it as the way the bills are paid');
+      const open = a.opening ? openingDue(c) * side : r2(c.advance);
+      if (!(open > EPS)) fail(a.opening ? (side > 0 ? 'Nothing is owed on the opening balance' : 'There is no opening credit to refund') : 'There is no advance credit to refund');
+      if (amount > open + EPS) fail(`Only ${open.toFixed(2)} is open on the ${a.opening ? 'opening balance' : 'advance credit'}`);
+      out.push({ kind: key, amount });
       continue;
     }
     if (!mongoose.isValidObjectId(a.invoice)) fail('Invalid invoice');
@@ -92,66 +101,50 @@ async function checkAllocations(c, list, side) {
     if (amount > open + EPS) fail(`Only ${open.toFixed(2)} is ${side > 0 ? 'left to pay on' : 'credit on'} ${inv.invoiceNo}`);
     out.push({ kind: 'invoice', invoice: inv._id, invoiceNo: inv.invoiceNo, amount });
   }
-  if (!out.length) fail(side > 0 ? 'Enter how much goes to each bill' : 'Enter how much to refund');
+  if (!out.length && !allowNone) fail(side > 0 ? 'Tick the bills this payment is for' : 'Enter how much to refund');
   return out;
 }
 
-// Post one invoice part: payment (side +1, money in) or refund (side −1, money out)
+// One invoice part. money = { mode, acc } moves money (side +1 in, −1 out); money = null: paid from advance
 async function postInvoicePart(rc, part, money, side, date) {
   const inv = await Invoice.findById(part.invoice);
   inv.paid = r2((inv.paid || 0) + side * part.amount);
   await inv.save();   // pre-save recomputes balance / status
+  if (!money) return;   // from advance: the customer's balance already counts the advance
   await Customer.updateOne({ _id: rc.customer }, { $inc: { balance: -side * part.amount } });
   await MODEL[money.mode].updateOne({ _id: money.acc._id }, { $inc: { currentBalance: side * part.amount } });
   const base = { date, reference: inv.invoiceNo, sourceType: 'invoice', sourceId: inv._id, narration: `receipt:${rc._id}`,
     description: `${side > 0 ? 'Payment' : 'Refund'} ${inv.invoiceNo} (${rc.receiptNo})` };
   const cash = { account: money.acc.name, accountType: money.mode };
-  const ar = { account: 'Accounts Receivable', accountType: 'receivable' };
   await Ledger.insertMany([
-    { ...base, ...(side > 0 ? cash : ar), debit: part.amount, credit: 0 },
-    { ...base, ...(side > 0 ? ar : cash), debit: 0, credit: part.amount },
+    { ...base, ...(side > 0 ? cash : AR), debit: part.amount, credit: 0 },
+    { ...base, ...(side > 0 ? AR : cash), debit: 0, credit: part.amount },
   ]);
 }
 
-async function nextNo(kind) {
-  const seq = await Counter.next(kind === 'payment' ? 'customer-receipt' : 'customer-refund');
-  return `${kind === 'payment' ? 'RCPT' : 'RFND'}-${String(seq).padStart(4, '0')}`;
+// One opening-balance part (cash / bank through utils/customerOpening.js, or from advance: just recorded)
+async function postOpeningPart(rc, part, money, date) {
+  part.openingPaymentId = new mongoose.Types.ObjectId();
+  if (money) {
+    await addPayment(rc.customer, { paymentId: part.openingPaymentId, amount: part.amount, date, paymentMode: money.mode,
+      cashAccount: money.acc._id, bankAccount: money.acc._id, reference: rc.receiptNo, note: `receipt:${rc._id}` });
+  } else {
+    await Customer.updateOne({ _id: rc.customer }, { $push: { openingPayments: { _id: part.openingPaymentId, date, amount: part.amount,
+      paymentMode: 'advance', accountName: 'Advance credit', reference: rc.receiptNo, note: `receipt:${rc._id}` } } });
+  }
 }
 
-// body: { date, amount, paymentMode, cashAccount, bankAccount, reference, note,
-//         allocations: [{ invoice | opening: true, amount }], change: { paymentMode, cashAccount, bankAccount } }
-async function recordPayment(customerId, body) {
-  const c = await loadCustomer(customerId);
-  const amount = r2(body.amount);
-  if (!(amount > 0)) fail('Enter the amount received');
-  const date = parseDate(body.date);
-  const money = await moneyAccount(body, 'the payment');
-  const parts = await checkAllocations(c, body.allocations, +1);
-  const applied = r2(parts.reduce((s, p) => s + p.amount, 0));
-  if (applied > amount + EPS) fail(`The bills add up to ${applied.toFixed(2)}, more than the ${amount.toFixed(2)} received`);
-  const changeAmt = r2(amount - applied);
-  const change = changeAmt > EPS ? await moneyAccount(body.change || {}, 'the change given back') : null;
-
-  const rc = await CustomerReceipt.create({ receiptNo: await nextNo('payment'), kind: 'payment', customer: c._id, customerName: c.name,
-    date, amount, ...moneyFields(money), reference: String(body.reference || '').trim(), note: String(body.note || '').trim(),
-    allocations: parts, change: change ? { amount: changeAmt, ...moneyFields(change) } : { amount: 0 } });
-  try {
-    for (const part of parts) {
-      if (part.kind === 'invoice') { await postInvoicePart(rc, part, money, +1, date); continue; }
-      part.openingPaymentId = new mongoose.Types.ObjectId();
-      await addPayment(c._id, { paymentId: part.openingPaymentId, amount: part.amount, date, paymentMode: money.mode,
-        cashAccount: money.acc._id, bankAccount: money.acc._id, reference: rc.receiptNo, note: `receipt:${rc._id}` });
-    }
-    if (change) await postChange(rc, money, change, changeAmt, date);
-  } catch (e) {
-    // Something failed half way: take back what was posted, so nothing is left half done
-    rc.allocations = parts.filter(p => p.kind === 'invoice' || p.openingPaymentId);
-    await undoReceipt(rc).catch(() => {});
-    throw e;
-  }
-  rc.allocations = parts;
-  await rc.save();
-  return rc;
+// Money between the customer's advance and a till / bank: in (kept from an overpayment) or out (paid back)
+async function postAdvanceMoney(rc, money, amt, dir, date) {
+  await MODEL[money.mode].updateOne({ _id: money.acc._id }, { $inc: { currentBalance: dir * amt } });
+  await Customer.updateOne({ _id: rc.customer }, { $inc: { balance: -dir * amt, advance: dir * amt } });
+  const base = { date, reference: rc.receiptNo, sourceType: 'receipt', sourceId: rc._id, narration: dir > 0 ? 'advance' : 'advance-refund',
+    description: `${dir > 0 ? 'Advance received' : 'Advance paid back'} — ${rc.customerName} (${rc.receiptNo})` };
+  const cash = { account: money.acc.name, accountType: money.mode };
+  await Ledger.insertMany([
+    { ...base, ...(dir > 0 ? cash : AR), debit: amt, credit: 0 },
+    { ...base, ...(dir > 0 ? AR : cash), debit: 0, credit: amt },
+  ]);
 }
 
 // The overpaid part goes back out: it came into `money`, leaves from `change`. Same account → nothing moves.
@@ -167,29 +160,83 @@ async function postChange(rc, money, change, amt, date) {
   ]);
 }
 
-// body: { date, paymentMode, cashAccount, bankAccount, reference, note, allocations: [{ invoice | opening: true, amount }] }
+async function nextNo(kind) {
+  const seq = await Counter.next(kind === 'payment' ? 'customer-receipt' : 'customer-refund');
+  return `${kind === 'payment' ? 'RCPT' : 'RFND'}-${String(seq).padStart(4, '0')}`;
+}
+
+// body: { date, amount, paymentMode: cash | bank | advance, cashAccount, bankAccount, reference, note,
+//         allocations: [{ invoice | opening: true, amount }],
+//         leftover: 'advance' (keep it) | 'change' (give it back), change: { paymentMode, cashAccount, bankAccount } }
+async function recordPayment(customerId, body) {
+  const c = await loadCustomer(customerId);
+  const date = parseDate(body.date);
+  const fromAdvance = body.paymentMode === 'advance';
+  const money = fromAdvance ? null : await moneyAccount(body, 'the payment');
+  const parts = await checkAllocations(c, body.allocations, +1, !fromAdvance);
+  const applied = r2(parts.reduce((s, p) => s + p.amount, 0));
+  // Paid from advance: exactly what the bills take (the rest simply stays as advance)
+  const amount = fromAdvance ? applied : r2(body.amount);
+  if (!(amount > 0)) fail('Enter the amount received');
+  if (fromAdvance && amount > r2(c.advance) + EPS) fail(`Only ${r2(c.advance).toFixed(2)} of advance credit is available`);
+  if (applied > amount + EPS) fail(`The bills add up to ${applied.toFixed(2)}, more than the ${amount.toFixed(2)} received`);
+  const extra = r2(amount - applied);
+  let keep = 0, change = null, changeAmt = 0;
+  // Change details on their own also mean "give it back"
+  const leftover = body.leftover || (body.change && body.change.paymentMode ? 'change' : undefined);
+  if (extra > EPS) {
+    if (leftover === 'change') { change = await moneyAccount(body.change || {}, 'the change given back'); changeAmt = extra; }
+    else if (leftover === 'advance') keep = extra;
+    else fail(`${extra.toFixed(2)} is more than the bills: keep it as advance or give it back as change`);
+  }
+
+  const rc = await CustomerReceipt.create({ receiptNo: await nextNo('payment'), kind: 'payment', customer: c._id, customerName: c.name,
+    date, amount, ...moneyFields(money), reference: String(body.reference || '').trim(), note: String(body.note || '').trim(),
+    allocations: parts, change: change ? { amount: changeAmt, ...moneyFields(change) } : { amount: 0 }, advance: 0 });
+  try {
+    for (const part of parts) {
+      if (part.kind === 'invoice') await postInvoicePart(rc, part, money, +1, date);
+      else await postOpeningPart(rc, part, money, date);
+      // from advance: it comes off part by part, so a half-done receipt gives back exactly what it took
+      if (fromAdvance) await Customer.updateOne({ _id: c._id }, { $inc: { advance: -part.amount } });
+      part.posted = true;
+    }
+    if (keep) { await postAdvanceMoney(rc, money, keep, +1, date); rc.advance = keep; }
+    if (change) await postChange(rc, money, change, changeAmt, date);
+  } catch (e) {
+    // Something failed half way: take back what was posted, so nothing is left half done
+    rc.allocations = parts.filter(p => p.posted);
+    await undoReceipt(rc, { force: true }).catch(() => {});
+    throw e;
+  }
+  rc.allocations = parts.map(({ posted, ...p }) => p);
+  await rc.save();
+  return rc;
+}
+
+// body: { date, paymentMode, cashAccount, bankAccount, reference, note, allocations: [{ invoice | opening | advance, amount }] }
 async function recordRefund(customerId, body) {
   const c = await loadCustomer(customerId);
   const date = parseDate(body.date);
   const money = await moneyAccount(body, 'the refund');
-  const parts = await checkAllocations(c, body.allocations, -1);
+  const parts = await checkAllocations(c, body.allocations, -1, false);
   const amount = r2(parts.reduce((s, p) => s + p.amount, 0));
   const rc = await CustomerReceipt.create({ receiptNo: await nextNo('refund'), kind: 'refund', customer: c._id, customerName: c.name,
     date, amount, ...moneyFields(money), reference: String(body.reference || '').trim(), note: String(body.note || '').trim(),
-    allocations: parts, change: { amount: 0 } });
+    allocations: parts, change: { amount: 0 }, advance: 0 });
   try {
     for (const part of parts) {
-      if (part.kind === 'invoice') { await postInvoicePart(rc, part, money, -1, date); continue; }
-      part.openingPaymentId = new mongoose.Types.ObjectId();
-      await addPayment(c._id, { paymentId: part.openingPaymentId, amount: part.amount, date, paymentMode: money.mode,
-        cashAccount: money.acc._id, bankAccount: money.acc._id, reference: rc.receiptNo, note: `receipt:${rc._id}` });
+      if (part.kind === 'invoice') await postInvoicePart(rc, part, money, -1, date);
+      else if (part.kind === 'opening') await postOpeningPart(rc, part, money, date);
+      else await postAdvanceMoney(rc, money, part.amount, -1, date);
+      part.posted = true;
     }
   } catch (e) {
-    rc.allocations = parts.filter(p => p.kind === 'invoice' || p.openingPaymentId);
-    await undoReceipt(rc).catch(() => {});
+    rc.allocations = parts.filter(p => p.posted);
+    await undoReceipt(rc, { force: true }).catch(() => {});
     throw e;
   }
-  rc.allocations = parts;
+  rc.allocations = parts.map(({ posted, ...p }) => p);
   await rc.save();
   return rc;
 }
@@ -203,25 +250,45 @@ async function reverseMoney(rows) {
   }
 }
 
-// Undo a receipt: bills, customer balance, tills / banks and the books all go back
-async function undoReceipt(rc) {
+// Undo a receipt: bills, customer balance and advance, tills / banks and the books all go back
+async function undoReceipt(rc, opts = {}) {
+  const fromAdvance = rc.paymentMode === 'advance';
+  const kept = r2(rc.advance);
+  if (kept > EPS && !opts.force) {
+    const c = await Customer.findById(rc.customer);
+    if (c && r2(c.advance) < kept - EPS)
+      fail(`${kept.toFixed(2)} of this receipt was kept as advance and some of it has been used since. Undo the receipt that used it first.`);
+  }
   const side = rc.kind === 'payment' ? 1 : -1;
   for (const part of rc.allocations || []) {
     if (part.kind === 'opening') {
       if (part.openingPaymentId) await deletePayment(rc.customer, part.openingPaymentId, { fromReceipt: true }).catch(e => { if (e.status !== 404) throw e; });
       continue;
     }
+    if (part.kind === 'advance') continue;   // its rows are the receipt's own, reversed below
+    const inv = await Invoice.findById(part.invoice);
+    if (fromAdvance) { if (inv) { inv.paid = r2((inv.paid || 0) - part.amount); await inv.save(); } continue; }
     const rows = await Ledger.find({ sourceType: 'invoice', sourceId: part.invoice, narration: `receipt:${rc._id}` });
     if (!rows.length) continue;   // never posted
     await reverseMoney(rows);
     await Ledger.deleteMany({ _id: { $in: rows.map(r => r._id) } });
-    const inv = await Invoice.findById(part.invoice);
     if (inv) { inv.paid = r2((inv.paid || 0) - side * part.amount); await inv.save(); }
     await Customer.updateOne({ _id: rc.customer }, { $inc: { balance: side * part.amount } });
   }
-  const changeRows = await Ledger.find({ sourceType: 'receipt', sourceId: rc._id });
-  await reverseMoney(changeRows);
+  // The receipt's own rows: change, advance kept, advance paid back
+  const own = await Ledger.find({ sourceType: 'receipt', sourceId: rc._id });
+  await reverseMoney(own);
+  for (const r of own) {
+    if (r.account !== AR.account) continue;
+    const arNet = (r.debit || 0) - (r.credit || 0);   // advance kept: Cr AR (−); advance paid back: Dr AR (+)
+    await Customer.updateOne({ _id: rc.customer }, { $inc: { balance: -arNet, advance: arNet } });
+  }
   await Ledger.deleteMany({ sourceType: 'receipt', sourceId: rc._id });
+  // Bills paid from advance: the advance comes back
+  if (fromAdvance) {
+    const used = r2((rc.allocations || []).reduce((s, p) => s + (p.amount || 0), 0));
+    if (used) await Customer.updateOne({ _id: rc.customer }, { $inc: { advance: used } });
+  }
   await CustomerReceipt.deleteOne({ _id: rc._id });
 }
 

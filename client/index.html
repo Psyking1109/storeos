@@ -570,6 +570,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td class="mn cm" style="font-size:11px">{{c.tin||'—'}}</td>
           <td class="mn" style="text-align:right" :class="c.balance>0?'cr':'cg'">{{f(c.balance)}}
             <div v-if="n(c.openingDue)" style="font-size:10px;color:var(--tx3)">incl. opening {{n(c.openingDue)>0?'due':'credit'}} {{f(Math.abs(n(c.openingDue)))}}</div>
+            <div v-if="n(c.advance)" style="font-size:10px;color:var(--grn)">incl. advance credit {{f(c.advance)}}</div>
           </td>
           <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button><button class="btn btn-b btn-sm" @click="openPartyStmt('customer',c)">Statement</button><button class="btn btn-g btn-sm" @click="openPayment(c)" title="Record a payment from this customer, or a refund">Payment</button></div></td>
         </tr>
@@ -2221,7 +2222,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
   <div class="md" style="max-width:760px"><div class="mh"><h3>Payment — {{pmC.name}}</h3><button class="xbtn" @click="mPm=false">×</button></div>
     <div class="mb">
       <div class="tabs">
-        <div class="tab" :class="{active:pmTab==='receive'}" @click="pmTab='receive';mErr=''">💰 Receive<span v-if="pmTotalOwed" style="font-weight:400;color:var(--tx3)"> · owes {{f(pmTotalOwed)}}</span></div>
+        <div class="tab" :class="{active:pmTab==='receive'}" @click="pmTab='receive';mErr=''">💰 Receive<span v-if="pmTotalOwed" style="font-weight:400;color:var(--tx3)"> · owes {{f(pmTotalOwed)}}</span><span v-if="n(pmItems.advance)" style="font-weight:400;color:var(--grn)"> · advance {{f(pmItems.advance)}}</span></div>
         <div class="tab" :class="{active:pmTab==='refund'}" @click="pmTab='refund';mErr=''">↩ Refund<span v-if="pmRefRows.length" style="font-weight:400;color:var(--tx3)"> · credit {{f(pmRefRows.reduce((s,r)=>s+r.open,0))}}</span></div>
         <div class="tab" :class="{active:pmTab==='history'}" @click="pmTab='history';mErr=''">🧾 History</div>
       </div>
@@ -2229,20 +2230,23 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 
       <!-- RECEIVE -->
       <template v-if="pmTab==='receive'">
-        <div v-if="!pmRows.length&&!pmLoading" class="emp" style="padding:20px"><div class="eic">✅</div><div>Nothing is owed — no unpaid bills.</div></div>
-        <template v-else>
+        <div v-if="!pmRows.length&&!pmLoading" class="al" style="background:var(--sur2);color:var(--tx2);margin-bottom:10px">No unpaid bills. Money received now is kept as <b>advance credit</b> for their next bills.</div>
+        <template v-if="!pmLoading">
           <div class="fg">
             <div class="fr">
-              <div class="fl"><label>Amount received *</label><input v-model="pmF.amount" type="number" step="0.01" min="0" class="fc" style="font-size:18px;font-weight:700" placeholder="0.00" @input="pmAmountInput"/></div>
+              <div class="fl"><label>{{pmF.paymentMode==='advance'?'Advance to use':'Amount received'}} *</label><input v-model="pmF.amount" type="number" step="0.01" min="0" class="fc" style="font-size:18px;font-weight:700" placeholder="0.00" @input="pmAmountInput"/>
+                <div v-if="pmF.paymentMode==='advance'" style="font-size:11px;color:var(--grn);margin-top:3px">{{f(pmItems.advance)}} advance credit available</div></div>
               <div class="fl"><label>Date</label><input v-model="pmF.date" type="date" class="fc"/></div>
             </div>
             <div class="fr">
               <div class="fl"><label>Paid by</label>
-              <div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'bank')">🏦 Bank / Transfer</button></div></div>
-            <div class="fl" v-if="pmF.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmF.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
-            <div class="fl" v-else><label>Bank Account</label><select v-model="pmF.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'bank')">🏦 Bank / Transfer</button><button v-if="n(pmItems.advance)&&pmRows.length" type="button" class="btn btn-sm" :class="pmF.paymentMode==='advance'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'advance')">⭐ Advance credit</button></div></div>
+              <div class="fl" v-if="pmF.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmF.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <div class="fl" v-else-if="pmF.paymentMode==='bank'"><label>Bank Account</label><select v-model="pmF.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <div class="fl" v-else><label>&nbsp;</label><div style="font-size:12px;color:var(--tx3);padding-top:6px">No money changes hands — the bills are paid from their advance.</div></div>
             </div>
           </div>
+          <template v-if="pmRows.length">
           <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;gap:8px;flex-wrap:wrap">
             <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Bills it pays <span style="text-transform:none;letter-spacing:0">— oldest first{{pmAuto?' (filled in for you)':''}}</span></div>
             <div style="display:flex;gap:6px"><button class="btn btn-o btn-sm" @click="pmPayAll">Pay all</button><button v-if="!pmAuto" class="btn btn-o btn-sm" @click="pmAutoOn" :disabled="!n(pmF.amount)">Auto fill</button><button class="btn btn-o btn-sm" @click="pmClear">Clear</button></div>
@@ -2259,15 +2263,20 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
               </tr>
             </tbody>
           </table></div>
+          </template>
           <div style="margin-top:12px;background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);padding:10px 12px;display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:13px">
-            <span style="color:var(--tx3)">Received</span><span class="mn">{{f(pmF.amount)}}</span>
+            <span style="color:var(--tx3)">{{pmF.paymentMode==='advance'?'Advance used':'Received'}}</span><span class="mn">{{f(pmF.paymentMode==='advance'?pmApplied:pmF.amount)}}</span>
             <span style="color:var(--tx3)">Paid to bills</span><span class="mn">{{f(pmApplied)}}</span>
-            <template v-if="pmChange>0.004"><span style="font-weight:700;color:var(--acc)">Change to give back</span><span class="mn" style="font-weight:700;color:var(--acc)">{{f(pmChange)}}</span></template>
+            <template v-if="pmF.paymentMode==='advance'"><span style="color:var(--grn)">Advance left after this</span><span class="mn" style="color:var(--grn)">{{f(n(pmItems.advance)-pmApplied)}}</span></template>
+            <template v-else-if="pmChange>0.004"><span style="font-weight:700;color:var(--acc)">More than the bills</span><span class="mn" style="font-weight:700;color:var(--acc)">{{f(pmChange)}}</span></template>
             <template v-else-if="pmChange<-0.004"><span class="cr" style="font-weight:700">Bills are more than received by</span><span class="mn cr" style="font-weight:700">{{f(-pmChange)}}</span></template>
-            <template v-else-if="n(pmF.amount)"><span class="cg" style="font-weight:700">Exact — no change</span><span></span></template>
+            <template v-else-if="n(pmF.amount)"><span class="cg" style="font-weight:700">Exact — nothing over</span><span></span></template>
           </div>
-          <div v-if="pmChange>0.004" class="fg" style="margin-top:10px;border:1px dashed var(--acc);border-radius:var(--r);padding:10px">
-            <div class="fr">
+          <div v-if="pmF.paymentMode!=='advance'&&pmChange>0.004" class="fg" style="margin-top:10px;border:1px dashed var(--acc);border-radius:var(--r);padding:10px">
+            <div class="fl"><label>The extra {{f(pmChange)}} is</label>
+              <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.leftover==='advance'?'btn-p':'btn-o'" @click="pmF.leftover='advance'">⭐ Kept as advance (credit)</button><button type="button" class="btn btn-sm" :class="pmF.leftover==='change'?'btn-p':'btn-o'" @click="pmF.leftover='change'">↩ Given back as change</button></div>
+              <div style="font-size:11px;color:var(--tx3);margin-top:4px">{{pmF.leftover==='advance'?'It stays with you as their credit — use it on their next bills (Paid by → Advance credit) or refund it later.':'You hand it back now.'}}</div></div>
+            <div v-if="pmF.leftover==='change'" class="fr">
               <div class="fl"><label>Give the change back by</label>
               <div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" :class="pmF.change.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF.change,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.change.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF.change,'bank')">🏦 Bank / Transfer</button></div></div>
             <div class="fl" v-if="pmF.change.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmF.change.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
@@ -2283,14 +2292,14 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 
       <!-- REFUND -->
       <template v-if="pmTab==='refund'">
-        <div v-if="!pmRefRows.length&&!pmLoading" class="emp" style="padding:20px"><div class="eic">👍</div><div>No credit to refund.<div style="font-size:11px;color:var(--tx3);margin-top:4px">Credit comes from a return on a bill that was already paid, or a minus opening balance. Change on a payment is given back in the Receive tab.</div></div></div>
+        <div v-if="!pmRefRows.length&&!pmLoading" class="emp" style="padding:20px"><div class="eic">👍</div><div>No credit to refund.<div style="font-size:11px;color:var(--tx3);margin-top:4px">Credit comes from a return on a bill that was already paid, a minus opening balance, or an advance they paid.</div></div></div>
         <template v-else>
           <div class="tw"><table>
             <thead><tr><th style="width:30px"></th><th>Credit from</th><th>Date</th><th style="text-align:right">Credit</th><th style="text-align:right;width:130px">Refund now</th></tr></thead>
             <tbody>
               <tr v-for="r in pmRefRows" :key="r.key" :style="r.on?'background:rgba(240,165,0,.06)':''">
                 <td><input type="checkbox" :checked="r.on" @change="pmRefToggle(r)" style="width:16px;height:16px;cursor:pointer"/></td>
-                <td style="font-weight:600">{{r.label}}<div v-if="r.total" style="font-size:10px;color:var(--tx3);font-weight:400">overpaid after a return</div></td>
+                <td style="font-weight:600">{{r.label}}<div v-if="r.total" style="font-size:10px;color:var(--tx3);font-weight:400">overpaid after a return</div><div v-if="r.advance" style="font-size:10px;color:var(--tx3);font-weight:400">paid in advance, not used yet</div></td>
                 <td class="mn" style="font-size:11px">{{String(r.date||'').slice(0,10)}}</td>
                 <td class="mn" style="text-align:right">{{f(r.open)}}</td>
                 <td><input v-model="r.pay" type="number" step="0.01" min="0" :max="r.open" class="fc" style="text-align:right;padding:4px 7px" @input="pmRefInput(r)"/></td>
@@ -2323,8 +2332,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <div style="text-align:right"><div class="mn" style="font-weight:700">{{f(rc.amount)}}</div><button class="btn btn-d btn-sm" style="margin-top:4px" @click="undoPmReceipt(rc)" :disabled="saving">Undo</button></div>
           </div>
           <div style="font-size:12px;margin-top:6px;color:var(--tx2)">
-            <span v-for="(al,i) in rc.allocations" :key="i">{{i?' · ':''}}{{al.kind==='opening'?'Opening balance':al.invoiceNo}} {{f(al.amount)}}</span>
+            <span v-for="(al,i) in rc.allocations" :key="i">{{i?' · ':''}}{{al.kind==='opening'?'Opening balance':al.kind==='advance'?'Advance credit':al.invoiceNo}} {{f(al.amount)}}</span>
             <span v-if="n(rc.change&&rc.change.amount)" style="color:var(--acc)"> · change back {{f(rc.change.amount)}} ({{rc.change.accountName}})</span>
+            <span v-if="n(rc.advance)" style="color:var(--grn)"> · kept as advance {{f(rc.advance)}}</span>
           </div>
         </div>
         <template v-if="pmHist.openingPayments.length">
@@ -2343,7 +2353,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
     </div>
     <div class="mf">
       <button class="btn btn-o" @click="mPm=false">Close</button>
-      <button v-if="pmTab==='receive'&&pmRows.length" class="btn btn-p" @click="savePmReceive" :disabled="saving||!n(pmF.amount)||!pmApplied||pmChange<-0.004">{{pmChange>0.004?'Save — '+f(pmApplied)+' to bills, '+f(pmChange)+' change':'Save Payment'}}</button>
+      <button v-if="pmTab==='receive'&&!pmLoading" class="btn btn-p" @click="savePmReceive" :disabled="saving||!n(pmF.amount)||pmChange<-0.004||(pmF.paymentMode==='advance'&&!pmApplied)">{{pmF.paymentMode==='advance'?'Pay '+f(pmApplied)+' from advance':pmChange>0.004?'Save — '+f(pmApplied)+' to bills, '+f(pmChange)+(pmF.leftover==='advance'?' advance':' change'):'Save Payment'}}</button>
       <button v-if="pmTab==='refund'&&pmRefRows.length" class="btn btn-p" @click="savePmRefund" :disabled="saving||!pmRefTotal">Refund {{f(pmRefTotal)}}</button>
     </div>
   </div>

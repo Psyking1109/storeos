@@ -197,7 +197,7 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     if (custOut.length)
       debit({ type: 'expense', label: `Opening Credit Paid Back to Customers (${custOut.length})`, debit: custOut.reduce((s, r) => s + r.credit, 0), count: custOut.length, items: custOut.map(r => ({ ...custItem(r, r.credit), description: r.description })) });
 
-    // Refunds paid to customers in cash, and change given back from a till (utils/customerReceipts.js)
+    // Refunds paid to customers in cash, change given back from a till, and advances (utils/customerReceipts.js)
     const refundCash = await Ledger.find({ date: df, accountType: 'cash', account: { $in: cashNames },
       $or: [{ sourceType: 'invoice', credit: { $gt: 0 } }, { sourceType: 'receipt' }] }).lean();
     const refOut = refundCash.filter(r => r.credit > 0), refIn = refundCash.filter(r => r.debit > 0);
@@ -205,7 +205,7 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       debit({ type: 'expense', label: `Refunds / Change Paid to Customers (${refOut.length})`, debit: refOut.reduce((s, r) => s + r.credit, 0), count: refOut.length,
         items: refOut.map(r => ({ ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit })) });
     if (refIn.length)
-      credit({ type: 'collection', label: `Overpayments Taken in Cash, Change Given by Bank (${refIn.length})`, credit: refIn.reduce((s, r) => s + r.debit, 0),
+      credit({ type: 'collection', label: `Customer Advances / Overpayments Received in Cash (${refIn.length})`, credit: refIn.reduce((s, r) => s + r.debit, 0),
         items: refIn.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit })) });
 
     // Cash transfers IN today

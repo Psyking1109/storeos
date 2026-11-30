@@ -13,13 +13,15 @@ const customerSchema = new mongoose.Schema({
   openingPayments: [{
     date:        { type: Date, required: true },
     amount:      { type: Number, required: true },   // always positive; it moves the opening balance toward zero
-    paymentMode: { type: String, enum: ['cash', 'bank'], required: true },
+    paymentMode: { type: String, enum: ['cash', 'bank', 'advance'], required: true },   // advance = paid from their advance credit
     cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
     bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
     accountName: { type: String, default: '' },
     reference:   { type: String, default: '' },
     note:        { type: String, default: '' },
   }],
+  // Money they paid in advance and haven't used yet (overpayments kept); it is part of `balance` as a minus
+  advance: { type: Number, default: 0 },
   notes:   { type: String, default: '' },
   active:  { type: Boolean, default: true }
 }, { timestamps: true });

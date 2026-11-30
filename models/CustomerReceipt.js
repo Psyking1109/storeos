@@ -2,11 +2,12 @@ const mongoose = require('mongoose');
 
 // One money movement with a customer, spread over their bills (utils/customerReceipts.js):
 //   payment  money received, applied to unpaid invoices and/or the opening balance; anything over
-//            what was applied is given back as change (refund) by cash or bank
-//   refund   money paid back to the customer for credit they have (a return on a paid bill, or a
-//            negative opening balance)
+//            what was applied is kept as an advance (credit for later bills) or given back as change.
+//            paymentMode 'advance' = bills paid from advance credit they already have (no new money)
+//   refund   money paid back to the customer for credit they have (a return on a paid bill, a
+//            negative opening balance, or advance credit)
 const allocationSchema = new mongoose.Schema({
-  kind:      { type: String, enum: ['invoice', 'opening'], required: true },
+  kind:      { type: String, enum: ['invoice', 'opening', 'advance'], required: true },
   invoice:   { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
   invoiceNo: { type: String, default: '' },
   amount:    { type: Number, required: true },
@@ -14,7 +15,7 @@ const allocationSchema = new mongoose.Schema({
 }, { _id: false });
 
 const moneySchema = {
-  paymentMode: { type: String, enum: ['cash', 'bank'] },
+  paymentMode: { type: String, enum: ['cash', 'bank', 'advance'] },
   cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
   bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
   accountName: { type: String, default: '' },
@@ -32,6 +33,7 @@ const customerReceiptSchema = new mongoose.Schema({
   note:         { type: String, default: '' },
   allocations:  [allocationSchema],
   change:       { amount: { type: Number, default: 0 }, ...moneySchema },   // payment only: given back
+  advance:      { type: Number, default: 0 },   // payment only: kept as advance credit
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });

@@ -124,6 +124,9 @@ async function deletePayment(customerId, paymentId, opts = {}) {
   if (!p) { const e = new Error('Payment not found'); e.status = 404; throw e; }
   if (/^receipt:/.test(p.note || '') && !opts.fromReceipt)
     fail(`This was part of receipt ${p.reference || ''}. Undo that receipt from the customer's Payment history instead.`);
+  // Paid from advance credit (utils/customerReceipts.js): no money and no balance moved, nothing posted
+  if (p.paymentMode === 'advance')
+    return Customer.findByIdAndUpdate(c._id, { $pull: { openingPayments: { _id: p._id } } }, { new: true });
   // Which way the money went is in its ledger rows (the opening balance's sign may differ by now)
   const rows = await Ledger.find({ sourceType: 'customer', sourceId: p._id });
   const moneyRow = rows.find(r => r.accountType === 'cash' || r.accountType === 'bank');
@@ -142,6 +145,7 @@ function withOpening(c) {
   const o = c.toObject ? c.toObject() : { ...c };
   o.openingBalance = r2(o.openingBalance);
   o.openingDue = openingDue(o);
+  o.advance = r2(o.advance);
   return o;
 }
 

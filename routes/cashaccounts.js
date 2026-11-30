@@ -266,7 +266,7 @@ router.get('/:id/ledger', requireAuth, manage, async (req, res) => {
       else if (r.credit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'debit', amount: r.credit, source: 'customer', sourceId: r.sourceId, editable: false });
     }
 
-    // Change given back on customer receipts that moved money between this till and another account
+    // Customer receipts' own cash rows: change given back, advances kept / paid back (utils/customerReceipts.js)
     const changeRows = await Ledger.find({ sourceType: 'receipt', accountType: 'cash', account: acc.name,
       ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}) }).lean();
     for (const r of changeRows) {

@@ -13,6 +13,7 @@ const Invoice  = require('../models/Invoice');
 const Purchase = require('../models/Purchase');
 const Cheque   = require('../models/Cheque');
 const { openingDue } = require('./customerOpening');
+const CustomerReceipt = require('../models/CustomerReceipt');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -26,6 +27,7 @@ function range(q) {
 
 function rowType(e, docs) {
   if (e.sourceType === 'cheque') return 'Cheque';
+  if (e.sourceType === 'receipt') return e.credit > 0 ? 'Advance received' : 'Advance refund';
   if (e.sourceType === 'customer') return e.narration === 'opening' ? 'Opening balance' : e.credit > 0 ? 'Payment' : 'Refund';
   const doc = docs.get(String(e.sourceId));
   if (doc && doc.type === 'credit_note') return 'Credit note';
@@ -70,12 +72,15 @@ async function customerStatement(customer, q) {
   const invIds = docs.filter(d => d.type === 'invoice').map(d => d._id);
   const chqIds = (await Cheque.find({ direction: 'received', $or: [{ partyId: customer._id }, { invoice: { $in: invIds } }] }).select('_id').lean()).map(c => c._id);
   const open = docs.filter(d => d.type === 'invoice');
+  const rcptIds = (await CustomerReceipt.find({ customer: customer._id }).select('_id').lean()).map(r => r._id);
   const out = await build({
     account: 'Accounts Receivable', sign: 1, docs: docMap, from, to,
     sources: [{ sourceType: 'invoice', sourceId: { $in: docs.map(d => d._id) } }, { sourceType: 'cheque', sourceId: { $in: chqIds } },
       // Opening balance and the money received / paid back on it (utils/customerOpening.js)
-      { sourceType: 'customer', sourceId: { $in: [customer._id, ...(customer.openingPayments || []).map(p => p._id)] } }],
-    systemBalance: open.reduce((s, d) => s + (d.balance || 0), 0) + openingDue(customer),
+      { sourceType: 'customer', sourceId: { $in: [customer._id, ...(customer.openingPayments || []).map(p => p._id)] } },
+      // Advances kept from overpayments, and advances paid back (utils/customerReceipts.js)
+      { sourceType: 'receipt', sourceId: { $in: rcptIds } }],
+    systemBalance: open.reduce((s, d) => s + (d.balance || 0), 0) + openingDue(customer) - r2(customer.advance),
   });
   // Ageing of what is still unpaid today, by days since each invoice fell due (due date, else invoice date)
   const now = Date.now(), ageing = { current: 0, d30: 0, d60: 0, d90: 0 };

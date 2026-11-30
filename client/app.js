@@ -1304,8 +1304,9 @@ async function saveCust(){
   saving.value=false;}
 // ── Customer payments (Customers → Payment) ───────────────────────────────────
 // Receive: type what they paid; it is spread over their unpaid bills oldest first (untick or change any
-// line). Anything over the bills ticked is change given back by cash or bank.
-// Refund: pay back credit they have (a return on a paid bill, or a negative opening balance).
+// line). Anything over the bills ticked is kept as advance credit, or given back as change.
+// Paid by "Advance credit" pays bills from advance they already have.
+// Refund: pay back credit they have (a return on a paid bill, a negative opening balance, or advance).
 const mPm=ref(false);const pmC=ref(null);const pmTab=ref('receive');const pmLoading=ref(false);
 const pmItems=ref({owed:[],credits:[],openingDue:0});const pmRows=ref([]);const pmRefRows=ref([]);const pmHist=ref({receipts:[],openingPayments:[]});
 const pmF=ref({});const pmRf=ref({});const pmAuto=ref(true);const pmAmtTyped=ref(false);
@@ -1313,16 +1314,21 @@ const r2=x=>Math.round(n(x)*100)/100;
 // One cash account / bank account → picked for you
 function pmDefaultAcc(mode){const l=mode==='bank'?baccs.value:cas.value;return l.length===1?l[0]._id:'';}
 function pmMoney(m){return{paymentMode:m.paymentMode,cashAccount:m.paymentMode==='cash'?m.cashAccount:undefined,bankAccount:m.paymentMode==='bank'?m.bankAccount:undefined};}
-function pmSetMode(obj,mode){obj.paymentMode=mode;if(mode==='cash'&&!obj.cashAccount)obj.cashAccount=pmDefaultAcc('cash');if(mode==='bank'&&!obj.bankAccount)obj.bankAccount=pmDefaultAcc('bank');}
+function pmSetMode(obj,mode){
+  const was=obj.paymentMode;obj.paymentMode=mode;
+  if(mode==='cash'&&!obj.cashAccount)obj.cashAccount=pmDefaultAcc('cash');if(mode==='bank'&&!obj.bankAccount)obj.bankAccount=pmDefaultAcc('bank');
+  // Paying from advance: use as much of it as the bills take, filled oldest first
+  if(obj===pmF.value&&mode==='advance'){obj.amount=r2(Math.min(n(pmItems.value.advance),pmTotalOwed.value));pmAmtTyped.value=true;pmAuto.value=true;pmAllocate();}
+  else if(obj===pmF.value&&was==='advance'){obj.amount='';pmAmtTyped.value=false;pmClear();pmAuto.value=true;}}
 async function openPayment(c,tab){
   pmC.value=c;pmTab.value=tab||'receive';mErr.value='';mPm.value=true;
   await Promise.all([loadCas(),loadBaccs()]);
-  pmF.value={amount:'',date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:'',
+  pmF.value={amount:'',date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:'',leftover:'advance',
     change:{paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank')}};
   pmRf.value={date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:''};
   pmAuto.value=true;pmAmtTyped.value=false;
   await loadPm();
-  if(!tab&&!pmRows.value.length&&pmRefRows.value.length)pmTab.value='refund';}
+  if(!tab&&!pmRows.value.length&&pmRefRows.value.length&&!n(pmItems.value.advance))pmTab.value='refund';}
 async function loadPm(){
   if(!pmC.value)return;pmLoading.value=true;
   try{
@@ -1335,13 +1341,17 @@ async function loadPm(){
     const ref=[];
     if(n(it.openingDue)<-0.004)ref.push({key:'opening',opening:true,label:'Opening credit',date:it.openingDate,open:r2(-it.openingDue),on:true,pay:r2(-it.openingDue)});
     for(const i of it.credits)ref.push({key:i._id,invoice:i._id,label:i.invoiceNo,date:i.date,total:i.total,open:r2(-i.balance),on:true,pay:r2(-i.balance)});
+    if(n(it.advance)>0.004)ref.push({key:'advance',advance:true,label:'Advance credit',open:r2(it.advance),on:true,pay:r2(it.advance)});
     pmRefRows.value=ref;
+    if(pmF.value.paymentMode==='advance'&&!(n(it.advance)>0.004))pmSetMode(pmF.value,'cash');
     if(pmAmtTyped.value)pmAllocate();
   }catch(e){mErr.value=e.message;}
   pmLoading.value=false;}
 // Spread the amount over the bills, oldest first
 function pmAllocate(){let left=r2(pmF.value.amount);for(const r of pmRows.value){const x=Math.min(r.open,Math.max(0,left));r.pay=x>0?r2(x):'';r.on=x>0;left=r2(left-x);}}
-function pmAmountInput(){pmAmtTyped.value=String(pmF.value.amount)!=='';if(pmAuto.value)pmAllocate();}
+function pmAmountInput(){
+  if(pmF.value.paymentMode==='advance'&&n(pmF.value.amount)>n(pmItems.value.advance))pmF.value.amount=r2(pmItems.value.advance);
+  pmAmtTyped.value=String(pmF.value.amount)!=='';if(pmAuto.value)pmAllocate();}
 function pmAutoOn(){pmAuto.value=true;pmAllocate();}
 // Tick a bill: pay it in full, or what is left of the amount typed
 function pmToggle(r){
@@ -1359,21 +1369,23 @@ const pmChange=computed(()=>r2(n(pmF.value.amount)-pmApplied.value));
 const pmRefTotal=computed(()=>r2(pmRefRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r.pay),0)));
 function pmAccErr(m,what){if(m.paymentMode==='cash'&&!m.cashAccount)return 'Select the cash account for '+what;if(m.paymentMode==='bank'&&!m.bankAccount)return 'Select the bank account for '+what;return '';}
 async function savePmReceive(){
-  const p=pmF.value;mErr.value='';
-  if(!(n(p.amount)>0)){mErr.value='Enter the amount received';return;}
-  if(!pmApplied.value){mErr.value='Tick the bills this payment is for';return;}
-  if(pmChange.value<-0.004){mErr.value='The bills ticked ('+f(pmApplied.value)+') are more than the amount received ('+f(p.amount)+')';return;}
-  let er=pmAccErr(p,'the payment');if(er){mErr.value=er;return;}
-  if(pmChange.value>0.004){er=pmAccErr(p.change,'the change');if(er){mErr.value=er;return;}}
-  const body={kind:'payment',amount:r2(p.amount),date:p.date,...pmMoney(p),reference:p.reference,note:p.note,
+  const p=pmF.value;mErr.value='';const adv=p.paymentMode==='advance';
+  if(!(n(p.amount)>0)){mErr.value=adv?'Enter how much advance to use':'Enter the amount received';return;}
+  if(adv&&!pmApplied.value){mErr.value='Tick the bills to pay from the advance';return;}
+  if(pmChange.value<-0.004){mErr.value='The bills ticked ('+f(pmApplied.value)+') are more than the amount '+(adv?'of advance used':'received')+' ('+f(p.amount)+')';return;}
+  let er=adv?'':pmAccErr(p,'the payment');if(er){mErr.value=er;return;}
+  const extra=!adv&&pmChange.value>0.004;
+  if(extra&&p.leftover==='change'){er=pmAccErr(p.change,'the change');if(er){mErr.value=er;return;}}
+  const body={kind:'payment',amount:r2(adv?pmApplied.value:p.amount),date:p.date,...(adv?{paymentMode:'advance'}:pmMoney(p)),reference:p.reference,note:p.note,
     allocations:pmRows.value.filter(r=>r.on&&n(r.pay)>0).map(r=>r.opening?{opening:true,amount:r2(r.pay)}:{invoice:r.invoice,amount:r2(r.pay)}),
-    change:pmChange.value>0.004?pmMoney(p.change):undefined};
+    leftover:extra?p.leftover:undefined,change:extra&&p.leftover==='change'?pmMoney(p.change):undefined};
   saving.value=true;
   try{const rc=await api('POST','/customers/'+pmC.value._id+'/receipts',body);
     pmF.value={...pmF.value,amount:'',reference:'',note:''};pmAmtTyped.value=false;pmAuto.value=true;
     await loadPm();loadCusts();loadCas();loadBaccs();
-    alert(rc.receiptNo+' saved — '+f(rc.amount)+' received'+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):''));
-    if(!pmRows.value.length)pmTab.value='history';}
+    alert(rc.receiptNo+' saved — '+f(rc.amount)+(rc.paymentMode==='advance'?' paid from advance':' received')+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):'')+(n(rc.advance)?', '+f(rc.advance)+' kept as advance':''));
+    pmF.value.paymentMode==='advance'&&pmSetMode(pmF.value,'cash');
+    if(!pmRows.value.length&&!n(pmItems.value.advance))pmTab.value='history';}
   catch(e){mErr.value=e.message;}
   saving.value=false;}
 function pmRefToggle(r){r.on=!r.on;r.pay=r.on?r.open:'';}
@@ -1383,7 +1395,7 @@ async function savePmRefund(){
   if(!(pmRefTotal.value>0)){mErr.value='Enter how much to refund';return;}
   const er=pmAccErr(p,'the refund');if(er){mErr.value=er;return;}
   const body={kind:'refund',date:p.date,...pmMoney(p),reference:p.reference,note:p.note,
-    allocations:pmRefRows.value.filter(r=>r.on&&n(r.pay)>0).map(r=>r.opening?{opening:true,amount:r2(r.pay)}:{invoice:r.invoice,amount:r2(r.pay)})};
+    allocations:pmRefRows.value.filter(r=>r.on&&n(r.pay)>0).map(r=>r.opening?{opening:true,amount:r2(r.pay)}:r.advance?{advance:true,amount:r2(r.pay)}:{invoice:r.invoice,amount:r2(r.pay)})};
   saving.value=true;
   try{const rc=await api('POST','/customers/'+pmC.value._id+'/receipts',body);
     pmRf.value={...pmRf.value,reference:'',note:''};await loadPm();loadCusts();loadCas();loadBaccs();
