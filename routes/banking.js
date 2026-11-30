@@ -10,6 +10,7 @@ const LedgerAccount = require('../models/LedgerAccount');
 const Cheque = require('../models/Cheque');
 const BankStatementLine = require('../models/BankStatementLine');
 const escapeRegex = require('../utils/escapeRegex');
+const { postJournal, deleteJournal } = require('../utils/journal');
 
 // ── BANK ACCOUNTS ──────────────────────────────────────────────
 
@@ -165,6 +166,38 @@ router.delete('/accounts/:id', async (req, res) => {
     await acc.save();
     res.json({ message: 'Bank account closed — its history stays in the books', deleted: false });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST money in / out of a bank account for any other reason: a loan paid in, owner's money, bank
+// charges, a payment for something else… body: { direction: 'in' | 'out', amount, date, ledgerAccount
+// (Chart of Accounts id), description, reference }. Posted as a journal (utils/journal.js): the bank
+// balance, the books and the bank's statement all follow.
+router.post('/accounts/:id/entry', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const acc = await BankAccount.findById(req.params.id);
+    if (!acc) return res.status(404).json({ error: 'Bank account not found' });
+    const { direction, amount, date, ledgerAccount, description, reference } = req.body;
+    if (!['in', 'out'].includes(direction)) return res.status(400).json({ error: 'Choose money in or money out' });
+    if (!ledgerAccount) return res.status(400).json({ error: direction === 'in' ? 'Choose where the money is from' : 'Choose what the money was for' });
+    const bank = { bankAccount: acc._id }, other = { ledgerAccount };
+    const rows = await postJournal({ amount, date, reference, description: String(description || '').trim(),
+      debit: direction === 'in' ? bank : other, credit: direction === 'in' ? other : bank });
+    res.status(201).json({ rows });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+
+// DELETE a money in / out entry from a bank's statement: both sides go and the bank balance is put back
+router.delete('/entries/:entryId', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.entryId)) return res.status(400).json({ error: 'Invalid ID' });
+    const entry = await Ledger.findById(req.params.entryId);
+    if (!entry) return res.status(404).json({ error: 'Entry not found' });
+    if (entry.sourceType !== 'journal' || entry.accountType !== 'bank')
+      return res.status(400).json({ error: 'Only money in / out entries can be deleted here' });
+    await deleteJournal(req.params.entryId);
+    res.json({ message: 'Deleted' });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
 // ── TRANSACTIONS ────────────────────────────────────────────────

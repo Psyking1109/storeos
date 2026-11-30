@@ -2937,9 +2937,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           </optgroup>
         </select>
         <div style="font-size:10px;color:var(--tx3);margin-top:3px">Accounts come from the Chart of Accounts — add one there if it isn't listed.</div></div>
-      <div class="fl"><label>Description *</label><input v-model="eCashEnt.description" class="fc" :placeholder="eCashEnt.direction==='in'?'e.g. Scrap sale, owner put money in':'e.g. Tea for staff, electricity bill'"/></div>
+      <div class="fl"><label>Description *</label><input v-model="eCashEnt.description" class="fc" :placeholder="eCashEnt.kind==='bank'?(eCashEnt.direction==='in'?'e.g. Loan from HNB, owner put money in':'e.g. Bank charges, loan instalment, paid for…'):(eCashEnt.direction==='in'?'e.g. Scrap sale, owner put money in':'e.g. Tea for staff, electricity bill')"/></div>
       <div class="fl"><label>Reference</label><input v-model="eCashEnt.reference" class="fc" placeholder="Receipt / voucher no."/></div>
-      <div style="font-size:11px;color:var(--tx3)">It shows on the till's statement (edit or delete it there), the Daily Report and the account in the books.</div>
+      <div style="font-size:11px;color:var(--tx3)">{{eCashEnt.kind==='bank'?'It shows on the bank\'s statement (delete it there) and the account in the books. For a loan, choose the loan account under Liabilities.':'It shows on the till\'s statement (edit or delete it there), the Daily Report and the account in the books.'}}</div>
     </div>
     <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div></div>
     <div class="mf"><button class="btn btn-o" @click="mCashEntry=false">Cancel</button><button class="btn" :class="eCashEnt.direction==='in'?'btn-g':'btn-d'" @click="saveCashEntry2" :disabled="saving">{{eCashEnt.direction==='in'?'Add money in':'Add money out'}} {{n(eCashEnt.amount)?f(eCashEnt.amount):''}}</button></div>
@@ -3022,7 +3022,8 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <td>{{row.description}}</td><td class="mn cm" style="font-size:10px">{{row.reference||'—'}}</td>
             <td style="text-align:right;font-family:var(--fm);color:var(--grn)">{{row.debit?f(row.debit):''}}</td>
             <td style="text-align:right;font-family:var(--fm);color:var(--red)">{{row.credit?f(row.credit):''}}</td>
-            <td style="text-align:right;font-family:var(--fm);font-weight:700" :class="row.runningBalance>=0?'cg':'cr'">{{f(row.runningBalance)}}</td>
+            <td style="text-align:right;font-family:var(--fm);font-weight:700" :class="row.runningBalance>=0?'cg':'cr'">{{f(row.runningBalance)}}
+              <button v-if="row.sourceType==='journal'" class="btn btn-d btn-sm" style="margin-left:6px;padding:1px 6px" @click="delBankEntry(row)" title="Delete this money in / out entry">×</button></td>
           </tr>
           <tr v-if="!stmtRows.length"><td colspan="7" class="emp">No transactions</td></tr>
         </tbody>
