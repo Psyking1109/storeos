@@ -64,4 +64,24 @@ function setNextNumber(type, next, today) {
   type.lastResetDate = new Date().toISOString();
 }
 
-module.exports = { periodKey, nextCounter, format, takeNumber, setNextNumber, storedKey };
+// What the next invoice would be numbered (nothing is taken). Same order of rules as invoice creation
+// (routes/invoices.js): IRD Gazette numbering when it is on and the type uses it, else the type's
+// own numbering, else the standard INV-0001 numbering. typeDoc = an InvoiceType, or null for Standard.
+async function previewNumber(typeDoc, date) {
+  const Settings = require('../models/Settings');
+  const Counter  = require('../models/Counter');
+  const Invoice  = require('../models/Invoice');
+  const { buildIrdNumber } = require('./irdNumbering');
+  const d = date ? new Date(date) : new Date();
+  const settings = await Settings.getSingleton();
+  if (settings.irdNumberingEnabled && settings.irdBranchCode && (!typeDoc || typeDoc.useIrdNumbering !== false)) {
+    const seq = ((await Counter.findById(`ird:${settings.irdBranchCode}`))?.seq || 0) + 1;
+    return { number: buildIrdNumber(d, settings.irdBranchCode, String(seq).padStart(5, '0')), scheme: 'ird' };
+  }
+  if (typeDoc) return { number: format(typeDoc, d, nextCounter(typeDoc, d).counter), scheme: 'type' };
+  const last = await Invoice.findOne({ invoiceType: null, type: { $nin: ['proforma', 'credit_note'] }, invoiceNo: /^INV-\d+$/ }).sort({ createdAt: -1 }).select('invoiceNo').lean();
+  const n = Math.max(last ? parseInt(last.invoiceNo.split('-')[1] || 0) + 1 : 1, Number(settings.invoiceStartNumber) || 1);
+  return { number: `INV-${String(n).padStart(4, '0')}`, scheme: 'standard' };
+}
+
+module.exports = { periodKey, nextCounter, format, takeNumber, setNextNumber, storedKey, previewNumber };

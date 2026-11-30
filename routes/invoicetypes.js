@@ -1,7 +1,6 @@
 const router = require('express').Router();
 const mongoose = require('mongoose');
 const InvoiceType = require('../models/InvoiceType');
-const Settings = require('../models/Settings');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 
 const numbering = require('../utils/invoiceNumbering');
@@ -19,7 +18,15 @@ function withNext(t) {
 }
 
 router.get('/', requireAuth, async (req, res) => {
-  try { res.json((await InvoiceType.find({ active: true }).sort({ name: 1 })).map(withNext)); }
+  try {
+    const types = (await InvoiceType.find({ active: true }).sort({ name: 1 })).map(withNext);
+    // What the next invoice of each type will really be numbered (IRD numbering may take over)
+    for (const t of types) {
+      const p = await numbering.previewNumber(t, new Date());
+      t.nextPreview = p.number; t.numberScheme = p.scheme;
+    }
+    res.json(types);
+  }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -60,17 +67,19 @@ router.delete('/:id', requireAuth, requirePermission('invoiceSettings'), async (
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// POST preview next number without saving
+// POST preview: the number the next invoice would get on body.date (nothing is taken).
+// /preview is for Standard (no invoice type); /:id/preview for a type.
+router.post('/preview', requireAuth, async (req, res) => {
+  try { const p = await numbering.previewNumber(null, req.body.date); res.json({ preview: p.number, scheme: p.scheme }); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
 router.post('/:id/preview', requireAuth, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const type = await InvoiceType.findById(req.params.id);
     if (!type) return res.status(404).json({ error: 'Not found' });
-    // IRD Gazette numbering takes over when it is on and this type uses it: no type preview then
-    const settings = await Settings.getSingleton();
-    if (settings.irdNumberingEnabled && settings.irdBranchCode && type.useIrdNumbering !== false) return res.json({ preview: '' });
-    const date = req.body.date || new Date();
-    res.json({ preview: numbering.format(type, date, numbering.nextCounter(type, date).counter) });
+    const p = await numbering.previewNumber(type, req.body.date);
+    res.json({ preview: p.number, scheme: p.scheme });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

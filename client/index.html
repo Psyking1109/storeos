@@ -1287,7 +1287,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td style="font-weight:600;color:var(--txt)">{{t.name}}</td>
           <td class="mn ca fw">{{t.prefix}}</td>
           <td class="mn cm" style="font-size:11px">{{cycleLabel(t)}}</td>
-          <td class="mn">{{t.nextNumber}}</td>
+          <td class="mn">{{t.numberScheme==='ird'?'IRD':t.nextNumber}}</td>
           <td class="mn cm" style="font-size:11px">{{t.nextPreview}}</td>
           <td><span class="badge" :class="t.active?'bact':'bina'">{{t.active?'Active':'Inactive'}}</span></td>
           <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openInvType(t)">Edit</button><button class="btn btn-d btn-sm" @click="delInvType(t._id)">Del</button></div></td>
@@ -1337,7 +1337,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           </div>
           <div class="fl">
             <label>Next Invoice Number Preview</label>
-            <div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{irdSettings.preview||'Enter a branch code above'}}</div>
+            <div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{irdPreviewShown||'Enter a branch code above'}}</div>
           </div>
         </div>
         <div v-if="irdSettingsErr" class="al al-d" style="margin-top:10px">{{irdSettingsErr}}</div>
@@ -2686,10 +2686,11 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           </div>
         </div>
         <div class="fr">
-          <div class="fl"><label>Next number <span style="font-size:10px;color:var(--tx3)">— continuing from manual bills? enter your last bill no. + 1</span></label><input v-model="eInvType.nextNumber" type="number" min="1" step="1" class="fc"/></div>
-          <div class="fl"><label>Next invoice will be</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{invTypePreview}}</div></div>
+          <div class="fl"><label>Next number <span style="font-size:10px;color:var(--tx3)">— continuing from manual bills? enter your last bill no. + 1</span></label><input v-model="eInvType.nextNumber" type="number" min="1" step="1" class="fc" :style="invTypeUsesIrd?'opacity:.5':''"/></div>
+          <div class="fl"><label>Next invoice will be <span v-if="invTypeUsesIrd" style="font-size:10px;color:var(--acc)">(IRD numbering)</span></label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{invTypePreview}}</div></div>
         </div>
-        <div v-if="eInvType.resetCycle!=='never'" style="font-size:11px;color:var(--tx3);margin-top:-4px">The counter goes back to 1 at the start of each new {{eInvType.resetCycle==='daily'?'day':eInvType.resetCycle==='monthly'?'month':eInvType.yearStart==='april'?'financial year (1 April)':'year (1 January)'}}.</div>
+        <div v-if="invTypeUsesIrd" class="al al-i" style="font-size:11px;margin-top:-4px">This type uses IRD Gazette numbering, so its invoices are numbered from the IRD serial (Invoice Settings → IRD Gazette Numbering → Next serial). The prefix, reset counter and next number above are only used if you untick IRD numbering below.</div>
+        <div v-else-if="eInvType.resetCycle!=='never'" style="font-size:11px;color:var(--tx3);margin-top:-4px">The counter goes back to 1 at the start of each new {{eInvType.resetCycle==='daily'?'day':eInvType.resetCycle==='monthly'?'month':eInvType.yearStart==='april'?'financial year (1 April)':'year (1 January)'}}.</div>
         <div class="fl" v-if="irdSettings.irdNumberingEnabled" style="flex-direction:row;align-items:center;gap:8px;margin-top:2px">
           <input type="checkbox" v-model="eInvType.useIrdNumbering" id="typeUseIrdChk" style="width:16px;height:16px"/>
           <label for="typeUseIrdChk" style="margin:0;font-size:12px">Use IRD Gazette numbering format for invoices created under this type</label>
