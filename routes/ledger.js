@@ -185,12 +185,39 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     const isToday = r => !!invNo[String(r.sourceId)];
     const recItem = r => ({ ref: r.reference || '—', name: invNo[String(r.sourceId)]?.customerName || r.description, amount: r.debit });
 
-    // Today's sales paid into the bank: in the books, not in the till
-    const bankByAcc = {};
+    // ── Money that went into a bank today ─────────────────────────────────────────────────────
+    // All of it is one debit line per bank ("Bank Deposits — <bank>", further down), so the day's
+    // total deposits are plain to see. Money that didn't come through the till first is credited
+    // on its own line, so Credit − Debit is still the cash in hand:
+    //   today's sales paid by transfer      already in Sales (credit)
+    //   payments on earlier bills, opening balances, advances / held money by transfer
+    //                                       credit "Collected by Bank Transfer"
+    //   cheques deposited                   credit "Cheques Deposited — from cheques in hand"
+    //   cash taken from a till to the bank  already in the till (opening / sales / …)
+    const bankIn = new Map();
+    const toBank = (bank, kind, item) => { if (!bankIn.has(bank)) bankIn.set(bank, []); bankIn.get(bank).push({ ...item, name: `${kind} · ${item.name}` }); };
     for (const r of receipts.filter(r => r.accountType === 'bank' && isToday(r)))
-      (bankByAcc[r.account] = bankByAcc[r.account] || []).push(r);
-    for (const [name, list] of Object.entries(bankByAcc))
-      debit({ type: 'bank_inward', label: `Bank Inwards — ${name} (not cash)`, debit: list.reduce((s, r) => s + r.debit, 0), items: list.map(recItem) });
+      toBank(r.account, 'Today\'s sale by transfer', { ...recItem(r), invoiceId: r.sourceId });
+
+    // Customer money received by transfer today for anything but today's bills
+    const otherBank = [
+      ...receipts.filter(r => r.accountType === 'bank' && !isToday(r)),
+      ...await Ledger.find({ date: df, accountType: 'bank', debit: { $gt: 0 },
+        $or: [{ sourceType: 'customer', narration: 'opening-payment' }, { sourceType: 'receipt', narration: { $in: ['advance', 'held'] } }] }).lean(),
+    ];
+    if (otherBank.length) {
+      const items = otherBank.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit, invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined }));
+      credit({ type: 'collection', label: `Collected by Bank Transfer — earlier bills, opening balances, advances (${items.length})`, credit: items.reduce((s, i) => s + i.amount, 0), items });
+      otherBank.forEach((r, k) => toBank(r.account, 'Earlier bill / advance by transfer', items[k]));
+    }
+
+    // Cheques deposited today: out of the cheques in hand, into the bank
+    const chqDeposits = await BankTx.find({ date: df, type: 'deposit', source: 'cheque' }).lean();
+    if (chqDeposits.length) {
+      const items = chqDeposits.map(x => ({ ref: x.chequeNo || x.reference || '—', name: x.description, amount: x.amount }));
+      credit({ type: 'collection', label: `Cheques Deposited — from cheques in hand (${items.length})`, credit: items.reduce((s, i) => s + i.amount, 0), items });
+      chqDeposits.forEach((x, k) => toBank(x.accountName, 'Cheque deposited', items[k]));
+    }
 
     // Today's sales paid by cheque: in hand as a cheque, not cash (shown again below as undeposited)
     const chqRec = receipts.filter(r => r.accountType === 'cheque' && isToday(r));
@@ -316,9 +343,11 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       }
     }
 
-    // Cash deposited to the bank (Debit): one line per bank, total of the day's deposits
-    for (const [bank, list] of deposits)
-      debit({ type: 'bank_deposit', label: `Cash Deposited to Bank — ${bank} (${list.length})`, debit: tot(list), count: list.length, items: list });
+    // Bank Deposits (Debit): one line per bank — the day's total into that bank (see "Money that went
+    // into a bank today" above), with cash taken from the tills
+    for (const [bank, list] of deposits) for (const it of list) toBank(bank, 'Cash from till', it);
+    for (const [bank, list] of [...bankIn.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+      debit({ type: 'bank_deposit', label: `Bank Deposits — ${bank} (${list.length})`, debit: tot(list), count: list.length, items: list });
 
     // Cash transfers OUT today to another till (Debit)
     for (const t of transfersToday) {
