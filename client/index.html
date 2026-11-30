@@ -1338,12 +1338,13 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         </div>
         <div v-if="irdSettings.irdNumberingEnabled" class="fr" style="margin-top:10px">
           <div class="fl"><label>Year and month</label>
-            <select v-model="irdSettings.irdMonthStyle" class="fc"><option value="joined">Joined — 26NOV</option><option value="separated">Separated — 26_NOV</option></select></div>
+            <select v-model="irdSettings.irdMonthStyle" class="fc"><option value="joined">Joined — 26NOV (IRD Gazette format)</option><option value="separated">Separated — 26_NOV (not the Gazette format)</option></select></div>
           <div class="fl"><label>Serial digits</label>
-            <select v-model.number="irdSettings.irdSerialDigits" class="fc"><option :value="5">5 — 00001</option><option :value="4">4 — 0001</option></select></div>
+            <select v-model.number="irdSettings.irdSerialDigits" class="fc"><option :value="5">5 — 00001 (IRD Gazette format)</option><option :value="4">4 — 0001 (not the Gazette format)</option></select></div>
           <div class="fl"><label>Serial restarts at 1</label>
             <select v-model="irdSettings.irdResetCycle" class="fc"><option value="never">Never</option><option value="april">Every 1 April (financial year)</option><option value="january">Every 1 January</option></select></div>
         </div>
+        <div v-if="irdSettings.irdNumberingEnabled&&(irdSettings.irdMonthStyle==='separated'||Number(irdSettings.irdSerialDigits)===4)" class="al al-w" style="margin-top:10px;font-size:12px">This is not the IRD Gazette format (YYMMM_QQQQ_XXXXX, e.g. 26NOV_WTC_01120). Use Joined and 5 digits for tax invoices unless your accountant tells you otherwise.</div>
         <div v-if="irdSettings.irdNumberingEnabled" class="fr" style="margin-top:10px">
           <div class="fl">
             <label>Next Invoice Number Preview</label>
