@@ -1373,27 +1373,26 @@ async function saveExp(){
 async function delExp(id){if(!confirm('Delete expense?'))return;try{await api('DELETE','/expenses/'+id);loadExps();loadCas();loadBaccs();}catch(e){alert(e.message);}}
 function openPay(doc,type){payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
 async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return;}const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
-// New account: opening current + available balance (as the bank showed them) and the overdraft approved.
-// Edit: the available balance the bank shows now (sets the funds on hold) and the overdraft approved.
+// Bank accounts carry the bank's own figures: current balance (negative = overdrawn), overdraft approved,
+// total holds, unrealized cheques; available = current + overdraft approved − holds − unrealized cheques.
 function openBAcc(a){
-  eBAcc.value=a?{...a,overdraftLimit:n(a.overdraftLimit),availableBalance:n(a.availableBalance),_origAvailable:n(a.availableBalance)}
-    :{name:'',bank:'',branch:'',accountNumber:'',type:'current',openingBalance:0,openingAvailableBalance:'',overdraftLimit:0};
+  eBAcc.value=a?{...a,overdraftLimit:n(a.overdraftLimit),holds:n(a.holds)}
+    :{name:'',bank:'',branch:'',accountNumber:'',type:'current',openingBalance:0,overdraftLimit:0,holds:0};
   mErr.value='';mBAcc.value=true;}
+// Live check in the form: what StoreOS will show as available (compare with the bank's app)
+const bAccPreview=computed(()=>{
+  const a=eBAcc.value||{};const cur=a._id?n(a.currentBalance):n(a.openingBalance);
+  const od=n(a.overdraftLimit),unc=a._id?n(a.unclearedCheques):0;
+  return{cur,od,unc,used:cur<0?-cur:0,avail:Math.round((cur+od-n(a.holds)-unc)*100)/100};});
 async function saveBAcc(){
   const a=eBAcc.value;
   if(!String(a.name||'').trim()){mErr.value='Name required';return;}
   if(n(a.overdraftLimit)<0){mErr.value='Overdraft approved can\'t be negative';return;}
+  if(n(a.holds)<0){mErr.value='Total holds can\'t be negative';return;}
   const r=x=>Math.round(n(x)*100)/100;
-  const body={name:a.name,bank:a.bank,branch:a.branch,accountNumber:a.accountNumber,type:a.type,currency:a.currency,notes:a.notes,overdraftLimit:r(a.overdraftLimit)};
+  const body={name:a.name,bank:a.bank,branch:a.branch,accountNumber:a.accountNumber,type:a.type,currency:a.currency,notes:a.notes,
+    openingBalance:r(a.openingBalance),overdraftLimit:r(a.overdraftLimit),holds:r(a.holds)};
   Object.keys(body).forEach(k=>body[k]===undefined&&delete body[k]);
-  if(a._id){
-    body.openingBalance=r(a.openingBalance);
-    // only when it was changed here: otherwise payments made since the form opened would be put on hold
-    if(a.availableBalance!==''&&a.availableBalance!==null&&r(a.availableBalance)!==r(a._origAvailable))body.availableBalance=r(a.availableBalance);
-  }else{
-    body.openingBalance=r(a.openingBalance);
-    if(a.openingAvailableBalance!==''&&a.openingAvailableBalance!==null&&a.openingAvailableBalance!==undefined)body.openingAvailableBalance=r(a.openingAvailableBalance);
-  }
   saving.value=true;mErr.value='';
   try{if(a._id)await api('PUT','/banking/accounts/'+a._id,body);else await api('POST','/banking/accounts',body);mBAcc.value=false;loadBaccs();}
   catch(e){mErr.value=e.message;}
@@ -1989,7 +1988,7 @@ previewInvNo,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcI
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mOpPay,opCust,eOpPay,openOpPay,saveOpPay,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
-openBAcc,saveBAcc,delBAcc,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
+openBAcc,saveBAcc,delBAcc,bAccPreview,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,

@@ -746,17 +746,19 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
   <div class="content">
     <template v-if="btab==='accounts'">
       <div class="sg">
-        <div v-for="a in baccs" :key="a._id" class="sc" :class="a.currentBalance>=0?'g':'r'">
+        <div v-for="a in baccs" :key="a._id" class="sc" :class="n(a.availableBalance)>=0?'g':'r'">
           <div class="sl">{{a.type}}</div>
           <div style="font-weight:700;color:var(--txt);font-size:14px;margin-bottom:4px">{{a.name}}</div>
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Current balance</div>
-          <div class="sv" :class="a.currentBalance>=0?'cg':'cr'">{{f(a.currentBalance)}}</div>
+          <!-- Same figures and order as the bank's app: available = current + overdraft approved − holds − unrealized cheques -->
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Available balance</div>
+          <div class="sv" :class="n(a.availableBalance)>=0?'cg':'cr'">{{f(a.availableBalance)}}</div>
+          <div v-if="n(a.availableBalance)<0" style="font-size:11px" class="cr">Over the overdraft limit by {{f(-n(a.availableBalance))}}</div>
           <div class="ss">{{a.bank}}{{a.accountNumber?' · '+a.accountNumber:''}}</div>
-          <div style="margin-top:8px;font-size:12px;display:grid;grid-template-columns:1fr auto;gap:2px 10px">
-            <span style="color:var(--tx3)">Available balance</span><span class="mn" :class="n(a.availableBalance)>=0?'':'cr'">{{f(a.availableBalance)}}</span>
-            <template v-if="n(a.unclearedCheques)||n(a.heldFunds)"><span style="color:var(--tx3);font-size:11px">· not yet cleared</span><span class="mn" style="font-size:11px;color:var(--tx3)">{{f(n(a.unclearedCheques)+n(a.heldFunds))}}</span></template>
-            <span style="color:var(--tx3)">Overdraft approved</span><span class="mn">{{f(a.overdraftLimit)}}</span>
-            <template v-if="n(a.overdraftLimit)"><span style="color:var(--tx3)">Available incl. overdraft</span><span class="mn" :class="n(a.availableWithOverdraft)>=0?'cg':'cr'" style="font-weight:700">{{f(a.availableWithOverdraft)}}</span></template>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:7px">
+            <div><div class="mn" style="font-size:13px;font-weight:600" :class="n(a.currentBalance)<0?'cr':''">{{f(a.currentBalance)}}</div><div style="font-size:10px;color:var(--tx3)">Current balance</div></div>
+            <div><div class="mn" style="font-size:13px;font-weight:600;overflow-wrap:anywhere">{{f(a.overdraftUsed)}} / {{f(a.overdraftLimit)}}</div><div style="font-size:10px;color:var(--tx3)">Overdraft used / approved</div></div>
+            <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.holds)}}</div><div style="font-size:10px;color:var(--tx3)">Total holds</div></div>
+            <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.unclearedCheques)}}</div><div style="font-size:10px;color:var(--tx3)">Total unrealized cheques</div></div>
           </div>
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
         </div>
@@ -2659,21 +2661,19 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div class="fl"><label>Account Name *</label><input v-model="eBAcc.name" class="fc" placeholder="e.g. HNB Current Account"/></div>
       <div class="fr"><div class="fl"><label>Bank</label><input v-model="eBAcc.bank" class="fc" placeholder="e.g. HNB"/></div><div class="fl"><label>Branch</label><input v-model="eBAcc.branch" class="fc"/></div></div>
       <div class="fr"><div class="fl"><label>Account Number</label><input v-model="eBAcc.accountNumber" class="fc"/></div><div class="fl"><label>Type</label><select v-model="eBAcc.type" class="fc"><option value="current">Current</option><option value="savings">Savings</option><option value="fixed">Fixed Deposit</option></select></div></div>
-      <template v-if="!eBAcc._id">
-        <div class="fr">
-          <div class="fl"><label>Opening Current Balance (LKR)</label><input v-model="eBAcc.openingBalance" type="number" step="0.01" class="fc" @blur="eBAcc.openingBalance=Math.round(n(eBAcc.openingBalance)*100)/100"/></div>
-          <div class="fl"><label>Opening Available Balance (LKR)</label><input v-model="eBAcc.openingAvailableBalance" type="number" step="0.01" class="fc" :placeholder="'Same as current: '+f(n(eBAcc.openingBalance))"/></div>
-        </div>
-        <div style="font-size:11px;color:var(--tx3);margin-top:-4px">Enter both as the bank shows them, without the overdraft. A negative current balance means the account is overdrawn. Leave available empty if it is the same as current.</div>
-      </template>
-      <template v-else>
-        <div class="fr">
-          <div class="fl"><label>Opening Current Balance (LKR)</label><input :value="f(eBAcc.openingBalance)" class="fc" disabled/></div>
-          <div class="fl"><label>Available Balance now (LKR)</label><input v-model="eBAcc.availableBalance" type="number" step="0.01" class="fc"/></div>
-        </div>
-        <div style="font-size:11px;color:var(--tx3);margin-top:-4px">Current balance now: {{f(eBAcc.currentBalance)}}. Change the available balance to what the bank shows today (without the overdraft) when funds on hold have cleared. Received cheques deposited here are counted as not cleared until marked cleared on the Cheques page.</div>
-      </template>
-      <div class="fl"><label>Overdraft Approved (LKR) <span style="color:var(--tx3);font-size:10px">limit the bank approved — 0 if none</span></label><input v-model="eBAcc.overdraftLimit" type="number" step="0.01" min="0" class="fc" @blur="eBAcc.overdraftLimit=Math.round(n(eBAcc.overdraftLimit)*100)/100"/></div>
+      <div class="fr">
+        <div class="fl" v-if="!eBAcc._id"><label>Opening Current Balance (LKR)</label><input v-model="eBAcc.openingBalance" type="number" step="0.01" class="fc" @blur="eBAcc.openingBalance=Math.round(n(eBAcc.openingBalance)*100)/100"/></div>
+        <div class="fl" v-else><label>Current Balance (LKR)</label><input :value="f(eBAcc.currentBalance)" class="fc" disabled/></div>
+        <div class="fl"><label>Overdraft Approved (LKR)</label><input v-model="eBAcc.overdraftLimit" type="number" step="0.01" min="0" class="fc" placeholder="0 if none" @blur="eBAcc.overdraftLimit=Math.round(n(eBAcc.overdraftLimit)*100)/100"/></div>
+      </div>
+      <div class="fl"><label>Total Holds (LKR) <span style="color:var(--tx3);font-size:10px">money the bank is holding back — 0 if none</span></label><input v-model="eBAcc.holds" type="number" step="0.01" min="0" class="fc" @blur="eBAcc.holds=Math.round(n(eBAcc.holds)*100)/100"/></div>
+      <div style="font-size:11px;color:var(--tx3);margin-top:-4px">{{eBAcc._id?'The current balance moves with transactions.':'Enter the current balance as the bank shows it — negative (−) if the account is overdrawn.'}} Received cheques deposited here count as unrealized until marked cleared on the Cheques page.</div>
+      <div style="background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);padding:10px;font-size:12px;display:grid;grid-template-columns:1fr auto;gap:3px 10px">
+        <span style="color:var(--tx3)">Overdraft used / approved</span><span class="mn">{{f(bAccPreview.used)}} / {{f(bAccPreview.od)}}</span>
+        <span style="color:var(--tx3)">Total unrealized cheques</span><span class="mn">{{f(bAccPreview.unc)}}</span>
+        <span style="color:var(--txt);font-weight:600">Available balance</span><span class="mn" style="font-weight:700" :class="bAccPreview.avail>=0?'cg':'cr'">{{f(bAccPreview.avail)}}</span>
+      </div>
+      <div style="font-size:11px;color:var(--tx3);margin-top:-4px">Should match the available balance in the bank's app.</div>
     </div>
     <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div></div>
     <div class="mf"><button class="btn btn-o" @click="mBAcc=false">Cancel</button><button class="btn btn-p" @click="saveBAcc" :disabled="saving">Save</button></div>

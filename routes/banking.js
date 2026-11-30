@@ -28,7 +28,7 @@ async function postOpening(acc) {
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const OPENING_ROWS = acc => ({ sourceType: 'bank', sourceId: acc._id, narration: { $in: ['opening', ''] }, description: /^Opening balance/ });
 // Fields worked out on the server: never taken from a form
-const COMPUTED = ['_id', 'currentBalance', 'heldFunds', 'availableBalance', 'openingAvailableBalance', 'unclearedCheques', 'availableWithOverdraft', 'active', 'createdAt', 'updatedAt'];
+const COMPUTED = ['_id', 'currentBalance', 'availableBalance', 'overdraftUsed', 'unclearedCheques', 'heldFunds', 'active', 'createdAt', 'updatedAt'];
 
 function badRequest(msg) { const e = new Error(msg); e.status = 400; return e; }
 // '' / null / undefined → undefined (not given); anything else must be a number
@@ -43,6 +43,11 @@ function checkOverdraft(v) {
   if (x !== undefined && x < 0) throw badRequest('Overdraft approved can\'t be negative');
   return x;
 }
+function checkHolds(v) {
+  const x = optNumber(v, 'Total holds');
+  if (x !== undefined && x < 0) throw badRequest('Total holds can\'t be negative');
+  return x;
+}
 // The ledger finds bank accounts by name, so two accounts may never share one (closed ones included)
 async function checkName(name, exceptId) {
   const clean = String(name || '').trim();
@@ -52,7 +57,7 @@ async function checkName(name, exceptId) {
   if (other) throw badRequest(`There is already a bank account called "${other.name}"${other.active ? '' : ' (closed)'}. Choose another name.`);
 }
 
-// Received cheques deposited to each account and not cleared yet: in the current balance, not available
+// Received cheques deposited to each account and not cleared yet (unrealized): in the current balance, not available
 async function unclearedByAccount(ids) {
   const rows = await Cheque.aggregate([
     { $match: { direction: 'received', status: 'deposited', account: { $in: ids } } },
@@ -60,14 +65,17 @@ async function unclearedByAccount(ids) {
   ]);
   return new Map(rows.map(r => [String(r._id), r.total]));
 }
-// Available = current − funds on hold − uncleared cheques; what can be drawn adds the overdraft approved
+// The bank's own figures: available = current + overdraft approved − holds − unrealized cheques.
+// A negative current balance is overdraft used; a negative available means over the overdraft limit.
 function withAvailability(acc, uncleared) {
   const o = acc.toObject ? acc.toObject() : { ...acc };
+  delete o.heldFunds;   // left by an earlier version that worked available out differently
+  o.currentBalance = r2(o.currentBalance);
   o.overdraftLimit = r2(o.overdraftLimit);
-  o.heldFunds = r2(o.heldFunds);
+  o.holds = r2(o.holds);
   o.unclearedCheques = r2(uncleared.get(String(o._id)) || 0);
-  o.availableBalance = r2((o.currentBalance || 0) - o.heldFunds - o.unclearedCheques);
-  o.availableWithOverdraft = r2(o.availableBalance + o.overdraftLimit);
+  o.overdraftUsed = o.currentBalance < 0 ? r2(-o.currentBalance) : 0;
+  o.availableBalance = r2(o.currentBalance + o.overdraftLimit - o.holds - o.unclearedCheques);
   return o;
 }
 async function present(acc) { return withAvailability(acc, await unclearedByAccount([acc._id])); }
@@ -80,26 +88,25 @@ router.get('/accounts', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// body: the account's details, openingBalance (current balance at the start), openingAvailableBalance
-// (the available balance the bank showed then; leave it out when it is the same) and overdraftLimit
+// body: the account's details, openingBalance (the current balance at the start, negative if overdrawn),
+// overdraftLimit (overdraft approved) and holds (total holds the bank shows)
 router.post('/accounts', async (req, res) => {
   try {
     const body = { ...req.body };
     const opening = optNumber(body.openingBalance, 'Opening current balance') || 0;
-    const openingAvailable = optNumber(body.openingAvailableBalance, 'Opening available balance');
     const overdraft = checkOverdraft(body.overdraftLimit);
+    const holds = checkHolds(body.holds);
     for (const k of COMPUTED) delete body[k];
     await checkName(body.name);
-    const acc = new BankAccount({ ...body, name: String(body.name).trim(), openingBalance: opening, overdraftLimit: overdraft || 0 });
+    const acc = new BankAccount({ ...body, name: String(body.name).trim(), openingBalance: opening, overdraftLimit: overdraft || 0, holds: holds || 0 });
     acc.currentBalance = opening;
-    acc.heldFunds = openingAvailable === undefined ? 0 : r2(opening - openingAvailable);
     await acc.save();
     await postOpening(acc);
     res.status(201).json(await present(acc));
   } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
-// body may also carry availableBalance: the available balance the bank shows NOW (sets the funds on hold)
+// body may change the details, overdraftLimit and holds; the current balance moves only through transactions
 router.put('/accounts/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
@@ -107,24 +114,21 @@ router.put('/accounts/:id', async (req, res) => {
     if (!acc) return res.status(404).json({ error: 'Not found' });
     const body = { ...req.body };
     // Check everything before anything is saved
-    const availableNow = optNumber(body.availableBalance, 'Available balance');
     const overdraft = checkOverdraft(body.overdraftLimit);
+    const holds = checkHolds(body.holds);
     const newOpeningIn = optNumber(body.openingBalance, 'Opening balance');
     if (body.name !== undefined && String(body.name).trim() !== acc.name) await checkName(body.name, acc._id);
-    for (const k of COMPUTED) delete body[k];  // the balance moves only through transactions
-    delete body.openingBalance; delete body.overdraftLimit;
+    for (const k of COMPUTED) delete body[k];
+    delete body.openingBalance; delete body.overdraftLimit; delete body.holds;
     if (body.name !== undefined) body.name = String(body.name).trim();
 
     const oldName = acc.name, oldOpening = r2(acc.openingBalance);
     Object.assign(acc, body);
     if (overdraft !== undefined) acc.overdraftLimit = overdraft;
+    if (holds !== undefined) acc.holds = holds;
     const newOpening = newOpeningIn === undefined ? oldOpening : newOpeningIn;
     acc.openingBalance = newOpening;
-    acc.currentBalance = r2(acc.currentBalance + newOpening - oldOpening);
-    if (availableNow !== undefined) {
-      const uncleared = (await unclearedByAccount([acc._id])).get(String(acc._id)) || 0;
-      acc.heldFunds = r2(acc.currentBalance - uncleared - availableNow);
-    }
+    if (newOpening !== oldOpening) acc.currentBalance = r2(acc.currentBalance + newOpening - oldOpening);
     await acc.save();
     // The ledger identifies bank accounts by name: keep their history attached
     if (acc.name !== oldName)
