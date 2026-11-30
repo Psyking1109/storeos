@@ -145,12 +145,21 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
 
     // Today's sales (invoices only — proformas and credit notes are not sales)
     const todayInvoices = await Invoice.find({ date: df, type: 'invoice' })
-      .select('invoiceNo customerName total paid balance status invoiceTypeName');
+      .select('invoiceNo customerName total paid balance status invoiceTypeName invoiceType');
     const todayIds = todayInvoices.map(i => i._id);
-    const invItem = i => ({ ref: i.invoiceNo, name: i.customerName || 'Walk-in', amount: i.total, paid: i.paid, balance: i.balance || 0, status: i.status });
-    const totalSales = todayInvoices.reduce((s, i) => s + i.total, 0);
-    if (totalSales > 0)
-      credit({ type: 'sales', label: `Total Sales (${todayInvoices.length} invoices)`, credit: totalSales, items: todayInvoices.map(invItem) });
+    const invItem = i => ({ ref: i.invoiceNo, name: i.customerName || 'Walk-in', amount: i.total, paid: i.paid, balance: i.balance || 0, status: i.status, invoiceId: i._id });
+    // Sales split by invoice type (ML Sales, VAT, Non-VAT…; invoices with no type are "Standard")
+    const byType = new Map();
+    for (const i of todayInvoices) {
+      const name = i.invoiceTypeName || 'Standard';
+      if (!byType.has(name)) byType.set(name, []);
+      byType.get(name).push(i);
+    }
+    for (const [name, list] of [...byType.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const total = list.reduce((s, i) => s + i.total, 0);
+      if (total > 0)
+        credit({ type: 'sales', label: `Sales — ${name} (${list.length} invoice${list.length === 1 ? '' : 's'})`, credit: total, invoiceType: name, items: list.map(invItem) });
+    }
 
     // Receipts posted today on invoices, by where the money went
     const receipts = await Ledger.find({ sourceType: 'invoice', date: df, debit: { $gt: 0 }, accountType: { $in: ['bank', 'cheque', 'cash'] } }).lean();

@@ -911,7 +911,7 @@ const eBAcc=ref({});const eBTx=ref({});const eChq=ref({});const chqStsData=ref({
 const payDoc=ref(null);const payAmt=ref(0);const payMode=ref('cash');const payCashAcc=ref('');const payBankAcc=ref('');const payChqNo=ref('');const payDate=ref(today);const payChqDate=ref('');const payChqBank=ref('');const payChqDrawer=ref('');
 const iSrch=ref('');const iSrchRes=ref([]);const iSrchLoading=ref(false);const poSrch=ref('');const poSrchRes=ref([]);
 const invNoPreview=ref('');
-function fInv(){return{type:'invoice',customer:'',customerName:'Walk-in Customer',customerTin:'',customerAddress:'',customerPhone:'',placeOfSupply:'',dateOfDelivery:'',date:today,dueDate:'',taxInclusive:false,taxInvoice:false,invoiceType:'',invoiceTypeName:'',invTypeTaxConfig:[],toggledTaxes:{},items:[],subtotal:0,taxAmount:0,taxBreakdown:[],discount:0,total:0,paid:0,balance:0,paymentMode:'cash',cashAccount:'',bankAccount:'',chequeNo:'',notes:''};} 
+function fInv(){return{delivery:'all',type:'invoice',customer:'',customerName:'Walk-in Customer',customerTin:'',customerAddress:'',customerPhone:'',placeOfSupply:'',dateOfDelivery:'',date:today,dueDate:'',taxInclusive:false,taxInvoice:false,invoiceType:'',invoiceTypeName:'',invTypeTaxConfig:[],toggledTaxes:{},items:[],subtotal:0,taxAmount:0,taxBreakdown:[],discount:0,total:0,paid:0,balance:0,paymentMode:'cash',cashAccount:'',bankAccount:'',chequeNo:'',notes:''};} 
 const nInv=ref(fInv());
 // Keep printInv synced with nInv whenever live preview is active
 watch(nInv,(val)=>{if(showLivePreview.value)printInv.value=JSON.parse(JSON.stringify(val));},{deep:true});
@@ -945,15 +945,50 @@ async function loadCats(){try{cats.value=await api('GET','/products/meta/categor
 async function loadBrands(){try{brandList.value=await api('GET','/products/meta/brands');}catch(e){}}
 async function loadTxRates(){try{txRates.value=await api('GET','/tax');}catch(e){}}
 async function loadAllTxRates(){try{allTxRates.value=await api('GET','/tax/all');}catch(e){}}
+// Invoices list filters: invoice type ('' all, 'standard' none, or a type id), bill no / customer search,
+// date range, delivery ('' all, 'delivered', 'undelivered')
+const invF=ref({type:'',search:'',from:'',to:'',delivery:''});
+let _invSrchTimer=null;
+function invSearchInput(){clearTimeout(_invSrchTimer);_invSrchTimer=setTimeout(loadInvs,300);}
 async function loadInvs(){
   try{
-    if(docTypeFilt.value==='undelivered'){
-      invs.value=await api('GET','/invoices?status='+ifilt.value+'&undelivered=true');
-    }else{
-      invs.value=await api('GET','/invoices?status='+ifilt.value+'&type='+docTypeFilt.value);
-    }
+    const q=new URLSearchParams({status:ifilt.value||''});
+    if(docTypeFilt.value==='undelivered')q.set('undelivered','true');else q.set('type',docTypeFilt.value);
+    const F=invF.value;
+    if(F.type)q.set('invoiceType',F.type);
+    if(F.search.trim())q.set('search',F.search.trim());
+    if(F.from)q.set('from',F.from);if(F.to)q.set('to',F.to);
+    if(F.delivery&&docTypeFilt.value==='invoice')q.set('delivery',F.delivery);
+    invs.value=await api('GET','/invoices?'+q.toString());
   }catch(e){}
 }
+function clearInvFilters(){invF.value={type:'',search:'',from:'',to:'',delivery:''};ifilt.value='';loadInvs();}
+const invFiltered=computed(()=>{const F=invF.value;return !!(F.type||F.search.trim()||F.from||F.to||F.delivery||ifilt.value);});
+// Totals of the bills listed (returns count against the total)
+const invTotals=computed(()=>{const t={count:0,total:0,paid:0,balance:0,tax:0};
+  for(const i of invs.value||[]){t.count++;t.total+=n(i.total);t.paid+=n(i.paid);t.balance+=n(i.balance);t.tax+=n(i.taxAmount);}return t;});
+const delivLabel=s=>({fully_delivered:'Delivered',partial:'Part delivered',not_delivered:'Not delivered'}[s]||'');
+const delivClass=s=>({fully_delivered:'bpaid',partial:'bpart',not_delivered:'bover'}[s]||'bdrft');
+function invFilterTitle(){
+  const F=invF.value;const t=F.type==='standard'?'Standard':F.type?((invTypes.value.find(x=>x._id===F.type)||{}).name||'Type'):'All types';
+  const range=F.from||F.to?(F.from?fd(F.from):'…')+' – '+(F.to?fd(F.to):'…'):'All dates';
+  return {t,range};
+}
+// Statement of the bills listed: bill no, date, customer, total, paid, balance, delivery
+function printInvStatement(){
+  const {t,range}=invFilterTitle();const T=invTotals.value;
+  const rows=(invs.value||[]).map(i=>'<tr><td style="'+PR_TD+'">'+tbEsc(i.invoiceNo)+'</td><td style="'+PR_TD+'">'+tbEsc(fd(i.date))+'</td><td style="'+PR_TD+'">'+tbEsc(i.customerName||'')+'</td><td style="'+PR_TD+'">'+tbEsc(i.invoiceTypeName||'Standard')+'</td><td style="'+PR_TDR+'">'+f(i.total)+'</td><td style="'+PR_TDR+'">'+f(i.paid)+'</td><td style="'+PR_TDR+'">'+f(i.balance)+'</td><td style="'+PR_TD+'">'+tbEsc(delivLabel(i.overallDeliveryStatus))+'</td></tr>').join('');
+  const foot='<tr style="font-weight:700;background:#eef3f2"><td style="'+PR_TD+'" colspan="4">Total — '+T.count+' bill'+(T.count===1?'':'s')+'</td><td style="'+PR_TDR+'">'+f(T.total)+'</td><td style="'+PR_TDR+'">'+f(T.paid)+'</td><td style="'+PR_TDR+'">'+f(T.balance)+'</td><td style="'+PR_TD+'"></td></tr>';
+  openPrintWindow('Invoice Statement — '+t,printHeader('Invoice Statement — '+t,range+(invF.value.search?' · "'+invF.value.search+'"':''))+
+    '<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Bill No','Date','Invoiced to','Type',['Total',1],['Paid',1],['Balance',1],'Delivery'])+'<tbody>'+rows+'</tbody><tfoot>'+foot+'</tfoot></table>');
+}
+function downloadInvStatement(){
+  const {t}=invFilterTitle();
+  downloadCsv('invoices-'+t.replace(/\W+/g,'-').toLowerCase()+'.csv',[['Bill No','Date','Invoiced to','Type','Total','Paid','Balance','Delivery'],
+    ...(invs.value||[]).map(i=>[i.invoiceNo,String(i.date||'').slice(0,10),i.customerName||'',i.invoiceTypeName||'Standard',csvNum(i.total),csvNum(i.paid),csvNum(i.balance),delivLabel(i.overallDeliveryStatus)])]);
+}
+// Daily Report: a bill under a sales line opens the bill
+async function openRptInvoice(item){if(!item||!item.invoiceId)return;try{openInvDetail(await api('GET','/invoices/'+item.invoiceId));}catch(e){alert(e.message);}}
 async function loadPOs(){try{let q='/purchases?purchaseType='+pofilt.value;if(poFinFilt.value==='open')q+='&isFinalized=false';if(poFinFilt.value==='finalized')q+='&isFinalized=true';pos.value=await api('GET',q);}catch(e){}}
 async function loadCusts(){try{custs.value=await api('GET','/customers');}catch(e){}}
 async function loadSupps(){try{supps.value=await api('GET','/suppliers');}catch(e){}}
@@ -1035,7 +1070,7 @@ watch(pg,async p=>{
   if(p==='dash')loadDash();
   if(p==='stk'){loadProds();loadCats();loadBrands();loadSavedCats();loadTxRates();loadLocs();}
   if(p==='cat'){loadSavedCats();}
-  if(p==='inv'){docTypeFilt.value='invoice';loadInvs();loadCusts();loadTxRates();}
+  if(p==='inv'){docTypeFilt.value='invoice';loadInvs();loadCusts();loadTxRates();loadInvTypes();}
   if(p==='pro'){docTypeFilt.value='proforma';loadInvs();loadCusts();loadTxRates();}
   if(p==='undel'){docTypeFilt.value='undelivered';loadInvs();}
   if(p==='po'){loadPOs();loadSupps();loadTxRates();}
@@ -1301,7 +1336,17 @@ function calcInv(){try{
   nInv.value.balance=nInv.value.total-(nInv.value.paid||0);
 }catch(e){console.error('calcInv error:',e);}}
 function openNewInv(docType){nInv.value=fInv();if(docType)nInv.value.type=docType;invNoPreview.value='';previewInvNo();iSrch.value='';iSrchRes.value=[];mErr.value='';loadCusts();loadTxRates();loadInvTypes();loadCas();loadBaccs();mInv.value=true;}
-async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/invoices',nInv.value);mInv.value=false;loadInvs();}catch(e){mErr.value=e.message;}saving.value=false;}
+// Goods on the bill: all handed over now, all later (Undelivered), or part now (per line)
+// (Part now: a line left empty is handed over in full)
+function setInvDelivery(mode){nInv.value.delivery=mode;}
+async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=pe;return;}}
+  const body={...nInv.value,items:nInv.value.items.map(it=>{const x={...it};delete x.deliverNowQty;delete x.defaultTaxCodes;
+    // the server takes deliveredQty as what is handed over now (left out = all of it, as before)
+    if(nInv.value.type==='invoice'&&nInv.value.delivery==='none')x.deliveredQty=0;
+    if(nInv.value.type==='invoice'&&nInv.value.delivery==='some'){const v=it.deliverNowQty;x.deliveredQty=v===undefined||v===null||v===''?n(it.qty):Math.min(Math.max(n(v),0),n(it.qty));}
+    return x;})};
+  delete body.delivery;
+  saving.value=true;mErr.value='';try{await api('POST','/invoices',body);mInv.value=false;loadInvs();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delInv(id){if(!confirm('Delete invoice?'))return;try{await api('DELETE','/invoices/'+id);loadInvs();}catch(e){alert(e.message);}}
 async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;}try{poSrchRes.value=suppBrandsFirst(await api('GET','/products?search='+encodeURIComponent(poSrch.value)+'&limit=12'),nPO.value.supplier).slice(0,8);}catch(e){}}
 function addProdToPO(p){const isImp=nPO.value.purchaseType==='import';nPO.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0});poSrch.value='';poSrchRes.value=[];calcPO();}
@@ -2152,7 +2197,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,toggleTaxInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,toggleTaxInvoice,setInvDelivery,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

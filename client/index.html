@@ -493,8 +493,29 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
     </div>
   </div>
   <div class="content">
+    <!-- Find bills: by invoice type, bill no / customer, dates, delivery -->
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+      <div class="iw" style="flex:1;min-width:200px"><span class="sch">🔍</span><input v-model="invF.search" @input="invSearchInput" class="fc si" placeholder="Bill no. or customer…"/></div>
+      <select v-model="invF.type" @change="loadInvs" class="fc" style="width:160px" title="Invoice type">
+        <option value="">All invoice types</option><option value="standard">Standard (no type)</option>
+        <option v-for="t in invTypes" :key="t._id" :value="t._id">{{t.name}}</option>
+      </select>
+      <input v-model="invF.from" @change="loadInvs" type="date" class="fc" style="width:145px" title="From"/>
+      <input v-model="invF.to" @change="loadInvs" type="date" class="fc" style="width:145px" title="To"/>
+      <select v-if="pg==='inv'" v-model="invF.delivery" @change="loadInvs" class="fc" style="width:150px" title="Delivery"><option value="">All deliveries</option><option value="delivered">Delivered</option><option value="undelivered">Not fully delivered</option></select>
+      <button v-if="invFiltered" class="btn btn-o btn-sm" @click="clearInvFilters">Clear</button>
+    </div>
+    <div v-if="invs.length" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:12px;color:var(--tx2)">
+      <span><b style="color:var(--txt)">{{invTotals.count}}</b> bill{{invTotals.count===1?'':'s'}}</span>
+      <span>Total <b class="mn" style="color:var(--txt)">{{f(invTotals.total)}}</b></span>
+      <span>Paid <b class="mn cg">{{f(invTotals.paid)}}</b></span>
+      <span>Balance <b class="mn cr">{{f(invTotals.balance)}}</b></span>
+      <span style="flex:1"></span>
+      <button class="btn btn-b btn-sm" @click="printInvStatement" title="Print the bills listed: bill no, date, who was invoiced, total">🖨 Statement</button>
+      <button class="btn btn-o btn-sm" @click="downloadInvStatement">⬇ CSV</button>
+    </div>
     <div class="card"><div class="tw"><table>
-      <thead><tr><th>No.</th><th>Type</th><th>Customer</th><th>Date</th><th style="text-align:right">Subtotal</th><th style="text-align:right">Tax</th><th style="text-align:right">Total</th><th style="text-align:right">Paid</th><th style="text-align:right">Balance</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>No.</th><th>Type</th><th>Customer</th><th>Date</th><th style="text-align:right">Subtotal</th><th style="text-align:right">Tax</th><th style="text-align:right">Total</th><th style="text-align:right">Paid</th><th style="text-align:right">Balance</th><th>Status</th><th v-if="pg!=='pro'">Delivery</th><th></th></tr></thead>
       <tbody>
         <tr v-for="i in invs" :key="i._id">
           <td>
@@ -510,7 +531,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td class="mn" style="text-align:right">{{f(invNet(i))}}</td><td class="mn" style="text-align:right">{{f(i.taxAmount||0)}}</td>
           <td class="mn fw" style="text-align:right">{{f(i.total)}}</td><td class="mn cg" style="text-align:right">{{f(i.paid)}}</td><td class="mn cr" style="text-align:right">{{f(i.balance)}}</td>
           <td><span class="badge" :class="bs(i.status)">{{i.status}}</span></td>
+          <td v-if="pg!=='pro'"><span v-if="i.overallDeliveryStatus" class="badge" :class="delivClass(i.overallDeliveryStatus)">{{delivLabel(i.overallDeliveryStatus)}}</span></td>
           <td><div class="fx g6">
+            <button v-if="i.type==='invoice'&&i.overallDeliveryStatus&&i.overallDeliveryStatus!=='fully_delivered'" class="btn btn-g btn-sm" @click="openDeliveryModal(i)" title="Record goods handed over">🚚 Deliver</button>
             <button v-if="i.type==='proforma'&&!i.converted" class="btn btn-g btn-sm" @click="convertToInvoice(i)" :disabled="converting">{{converting?'…':'→ Invoice'}}</button>
             <button v-if="i.type==='invoice'&&i.balance>0" class="btn btn-g btn-sm" @click="openPay(i,'inv')">Pay</button>
             <button v-if="i.type==='invoice'&&!i.isReturn&&i.status!=='pending'" class="btn btn-o btn-sm" @click="openReturn(i)">Return</button>
@@ -518,7 +541,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <button class="btn btn-d btn-sm" @click="delInv(i._id)">Del</button>
           </div></td>
         </tr>
-        <tr v-if="!invs.length"><td colspan="11" class="emp"><div class="eic">{{pg==='pro'?'📝':pg==='undel'?'🚚':'📋'}}</div><div>{{pg==='pro'?'No proformas':pg==='undel'?'No undelivered invoices':'No invoices'}}</div></td></tr>
+        <tr v-if="!invs.length"><td colspan="12" class="emp"><div class="eic">{{pg==='pro'?'📝':pg==='undel'?'🚚':'📋'}}</div><div>{{invFiltered?'No bills match these filters':pg==='pro'?'No proformas':pg==='undel'?'No undelivered invoices':'No invoices'}}</div></td></tr>
       </tbody>
     </table></div></div>
   </div>
@@ -1020,9 +1043,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 </tr>
                 <!-- Expanded detail rows -->
                 <template v-if="expandedRptRows.has(ri)&&row.items&&row.items.length">
-                  <tr v-for="(item,ii) in row.items" :key="'d'+ri+ii" style="background:var(--sur2)">
+                  <tr v-for="(item,ii) in row.items" :key="'d'+ri+ii" style="background:var(--sur2)" :class="item.invoiceId?'hover-row':''" :style="item.invoiceId?'cursor:pointer':''" @click="item.invoiceId&&openRptInvoice(item)" :title="item.invoiceId?'Open this bill':''">
                     <td style="padding:6px 14px 6px 34px;border-bottom:1px solid var(--brd);font-size:12px;color:var(--tx2)">
-                      <span style="font-family:var(--fm);color:var(--tx3);margin-right:8px">{{item.ref||'—'}}</span>
+                      <span style="font-family:var(--fm);margin-right:8px" :style="item.invoiceId?'color:var(--acc);text-decoration:underline;text-underline-offset:3px':'color:var(--tx3)'">{{item.ref||'—'}}</span>
                       <span>{{item.name||item.description}}</span>
                       <span v-if="item.vendor" style="color:var(--tx3);margin-left:6px">· {{item.vendor}}</span>
                       <span v-if="item.status" :style="item.status==='paid'?'margin-left:8px;font-size:9px;background:rgba(39,192,122,.15);color:var(--grn);padding:1px 5px;border-radius:3px':'margin-left:8px;font-size:9px;background:rgba(224,82,82,.15);color:var(--red);padding:1px 5px;border-radius:3px'">{{item.status}}</span>
@@ -1087,9 +1110,17 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 <th style="text-align:right;padding:7px 11px;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd);width:140px">Amount</th>
               </tr></thead>
               <tbody>
-                <tr v-for="row in (rpt.rows||[]).filter(r=>r.debit)" :key="row.label">
+                <template v-for="row in (rpt.rows||[]).filter(r=>r.debit)" :key="row.label">
+                <tr>
                   <td>{{row.label}}</td><td style="text-align:right;font-family:var(--fm);color:var(--red);font-weight:700">{{f(row.debit)}}</td>
                 </tr>
+                <template v-if="row.type==='receivable'">
+                  <tr v-for="(item,ii) in row.items||[]" :key="row.label+ii" class="hover-row" style="cursor:pointer;background:var(--sur2)" @click="openRptInvoice(item)" title="Open this bill">
+                    <td style="padding-left:26px;font-size:12px;color:var(--tx2)"><span style="font-family:var(--fm);color:var(--acc);text-decoration:underline;text-underline-offset:3px;margin-right:8px">{{item.ref}}</span>{{item.name}}</td>
+                    <td style="text-align:right;font-family:var(--fm);font-size:12px;color:var(--tx2)">{{f(item.balance||item.amount)}}</td>
+                  </tr>
+                </template>
+                </template>
                 <tr v-if="!(rpt.rows||[]).filter(r=>r.debit).length"><td colspan="2" class="cm tc" style="padding:12px">No debits today</td></tr>
               </tbody>
               <tfoot><tr style="background:rgba(224,82,82,.08)"><td style="font-weight:700;font-family:var(--fm);font-size:11px;text-transform:uppercase">Total Debit</td><td style="text-align:right;font-family:var(--fm);font-weight:700;color:var(--red)" style="font-size:15px">{{f(rpt.totalDebit||0)}}</td></tr></tfoot>
@@ -1103,10 +1134,19 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 <th style="text-align:right;padding:7px 11px;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd);width:140px">Amount</th>
               </tr></thead>
               <tbody>
-                <tr v-for="row in (rpt.rows||[]).filter(r=>r.credit)" :key="row.label">
+                <template v-for="row in (rpt.rows||[]).filter(r=>r.credit)" :key="row.label">
+                <tr>
                   <td :style="row.type==='opening'?'font-weight:700;color:var(--txt)':''">{{row.label}}</td>
                   <td style="text-align:right;font-family:var(--fm);color:var(--grn);font-weight:700">{{f(row.credit)}}</td>
                 </tr>
+                <!-- each type's bills: click one to open it -->
+                <template v-if="row.type==='sales'">
+                  <tr v-for="(item,ii) in row.items||[]" :key="row.label+ii" class="hover-row" style="cursor:pointer;background:var(--sur2)" @click="openRptInvoice(item)" title="Open this bill">
+                    <td style="padding-left:26px;font-size:12px;color:var(--tx2)"><span style="font-family:var(--fm);color:var(--acc);text-decoration:underline;text-underline-offset:3px;margin-right:8px">{{item.ref}}</span>{{item.name}}</td>
+                    <td style="text-align:right;font-family:var(--fm);font-size:12px;color:var(--tx2)">{{f(item.amount)}}</td>
+                  </tr>
+                </template>
+                </template>
                 <tr v-if="!(rpt.rows||[]).filter(r=>r.credit).length"><td colspan="2" class="cm tc" style="padding:12px">No credits today</td></tr>
               </tbody>
               <tfoot><tr style="background:rgba(39,192,122,.08)"><td style="font-weight:700;font-family:var(--fm);font-size:11px;text-transform:uppercase">Total Credit</td><td style="text-align:right;font-family:var(--fm);font-weight:700;color:var(--grn)" style="font-size:15px">{{f(rpt.totalCredit||0)}}</td></tr></tfoot>
@@ -3125,6 +3165,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <td style="min-width:150px"><input v-model="item.productName" class="fc" placeholder="Item name"/></td>
             <td style="width:70px"><input v-model="item.qty" type="number" min="0" step="0.001" class="fc" @input="calcInv()" @blur="item.qty=+item.qty||0"/>
               <div v-if="nInv.type==='invoice'&&lineStockWarning(item)" style="font-size:10px;color:var(--red);margin-top:2px">⚠ {{lineStockWarning(item)}}</div>
+              <div v-if="nInv.type==='invoice'&&nInv.delivery==='some'&&item.trackStock!==false" style="margin-top:3px"><div style="font-size:9px;color:var(--tx3)">deliver now</div><input v-model="item.deliverNowQty" type="number" min="0" :max="item.qty" step="0.001" class="fc" style="padding:2px 5px;font-size:11px" :placeholder="'all '+n(item.qty)" @blur="item.deliverNowQty=(item.deliverNowQty===''||item.deliverNowQty==null)?item.deliverNowQty:Math.min(Math.max(n(item.deliverNowQty),0),n(item.qty))"/></div>
             </td>
             <td style="width:100px">
               <div style="display:flex;gap:3px;align-items:center">
@@ -3149,6 +3190,14 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <tr v-if="!nInv.items.length"><td colspan="8" style="text-align:center;color:var(--tx3);padding:14px;font-size:12px">Search or add items above</td></tr>
         </tbody>
       </table>
+      <!-- Delivery: handed over now, later (shows in Undelivered), or part now -->
+      <div v-if="nInv.type==='invoice'&&nInv.items.length" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <span style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Goods</span>
+        <button type="button" class="btn btn-sm" :class="nInv.delivery==='all'?'btn-p':'btn-o'" @click="setInvDelivery('all')">✅ Delivered now</button>
+        <button type="button" class="btn btn-sm" :class="nInv.delivery==='none'?'btn-p':'btn-o'" @click="setInvDelivery('none')">🚚 Deliver later</button>
+        <button type="button" class="btn btn-sm" :class="nInv.delivery==='some'?'btn-p':'btn-o'" @click="setInvDelivery('some')">Part now</button>
+        <span style="font-size:11px;color:var(--tx3)">{{nInv.delivery==='none'?'Stock comes off when you record the delivery. The bill shows in Undelivered until then.':nInv.delivery==='some'?'Enter what is handed over now under each quantity; the rest shows in Undelivered.':'Everything is handed over with this bill.'}}</span>
+      </div>
       <!-- Totals + Payment -->
       <div style="display:grid;grid-template-columns:1fr 280px;gap:16px;margin-top:14px">
         <div>

@@ -16,6 +16,7 @@ const { formatIrd } = require('../utils/irdNumbering');
 const numbering = require('../utils/invoiceNumbering');
 const { loadTaxMap, saleTaxRows } = require('../utils/taxAccounts');
 const { requirePermission } = require('../middleware/auth');
+const escapeRegex = require('../utils/escapeRegex');
 // Invoices, Proformas and Undelivered each have their own switch (Users screen)
 const listPermission = (req, res, next) => requirePermission(
   req.query.undelivered === 'true' ? 'undelivered' : req.query.type === 'proforma' ? 'proformas' : 'invoices')(req, res, next);
@@ -209,10 +210,21 @@ async function restoreStock(item, qty) {
 // GET all invoices (optionally filtered by document type: proforma/invoice)
 router.get('/', listPermission, async (req, res) => {
   try {
-    const { status, customer, from, to, type, converted, undelivered } = req.query;
+    const { status, customer, from, to, type, converted, undelivered, invoiceType, search, delivery } = req.query;
     let q = {};
     if (status)   q.status = status;
     if (customer) q.customer = customer;
+    // Invoice type: an id, or 'standard' for invoices with no type
+    if (invoiceType === 'standard') q.invoiceType = null;
+    else if (invoiceType) {
+      if (!mongoose.isValidObjectId(invoiceType)) return res.status(400).json({ error: 'Invalid invoice type' });
+      q.invoiceType = invoiceType;
+    }
+    // Search: bill number or customer name
+    if (search && String(search).trim()) {
+      const rx = { $regex: escapeRegex(String(search).trim()), $options: 'i' };
+      q.$or = [{ invoiceNo: rx }, { customerName: rx }];
+    }
     if (from||to) { q.date={}; if(from)q.date.$gte=new Date(from); if(to){const d=new Date(to);d.setHours(23,59,59);q.date.$lte=d;} }
     if (undelivered === 'true') {
       // Undelivered tab: only confirmed invoices — filter by delivery status in JS after fetch
@@ -226,8 +238,10 @@ router.get('/', listPermission, async (req, res) => {
     }
     if (converted !== undefined) q.converted = converted === 'true';
     let docs = await Invoice.find(q).sort({ date:-1, createdAt:-1 });
-    if (undelivered === 'true') {
+    if (undelivered === 'true' || delivery === 'undelivered') {
       docs = docs.filter(d => ['partial','not_delivered'].includes(d.overallDeliveryStatus()));
+    } else if (delivery === 'delivered') {
+      docs = docs.filter(d => d.overallDeliveryStatus() === 'fully_delivered');
     }
     res.json(docs);
   } catch(err) { res.status(500).json({ error:err.message }); }
