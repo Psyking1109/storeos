@@ -285,6 +285,12 @@ router.post('/', createPermission, async (req, res) => {
     if (!data.cashAccount || data.cashAccount==='') delete data.cashAccount;
     if (!data.bankAccount || data.bankAccount==='') delete data.bankAccount;
     if (!data.invoiceType || data.invoiceType==='') delete data.invoiceType;
+    // Keep the type's name on the bill (lists, statements and the Daily Report show it)
+    if (data.invoiceType) {
+      const t = mongoose.isValidObjectId(data.invoiceType) ? await InvoiceType.findById(data.invoiceType).select('name') : null;
+      if (!t) return res.status(400).json({ error: 'Invoice type not found' });
+      data.invoiceTypeName = t.name;
+    } else data.invoiceTypeName = '';
 
     // Document type: defaults to 'invoice' so existing frontend calls (which never send `type`)
     // behave EXACTLY as before — this whole feature is additive/opt-in.
@@ -787,6 +793,17 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
     res.json({ message:'Deleted' });
   } catch(err) { res.status(500).json({ error:err.message }); }
 });
+
+// Bills saved before the type's name was stored on them: fill it in once the database is up
+async function fillInvoiceTypeNames() {
+  try {
+    // (unref: waiting for the database never keeps the process alive on its own)
+    if (mongoose.connection.readyState !== 1) return setTimeout(fillInvoiceTypeNames, 5000).unref();
+    for (const t of await InvoiceType.find().select('name').lean())
+      await Invoice.updateMany({ invoiceType: t._id, $or: [{ invoiceTypeName: '' }, { invoiceTypeName: null }, { invoiceTypeName: { $exists: false } }] }, { $set: { invoiceTypeName: t.name } });
+  } catch (e) { console.log('Invoice type names not filled in:', e.message); }
+}
+setTimeout(fillInvoiceTypeNames, 4000).unref();
 
 module.exports = router;
 module.exports.generateInvoiceNumber = generateInvoiceNumber;   // for tests

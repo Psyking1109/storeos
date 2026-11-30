@@ -7,6 +7,8 @@ const Purchase     = require('../models/Purchase');
 const Expense      = require('../models/Expense');
 const Cheque       = require('../models/Cheque');
 const CashTransfer = require('../models/CashTransfer');
+const BankTx       = require('../models/BankTx');
+const InvoiceType  = require('../models/InvoiceType');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const { postJournal, LEGACY_MONEY } = require('../utils/journal');
 
@@ -148,10 +150,13 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       .select('invoiceNo customerName total paid balance status invoiceTypeName invoiceType');
     const todayIds = todayInvoices.map(i => i._id);
     const invItem = i => ({ ref: i.invoiceNo, name: i.customerName || 'Walk-in', amount: i.total, paid: i.paid, balance: i.balance || 0, status: i.status, invoiceId: i._id });
-    // Sales split by invoice type (ML Sales, VAT, Non-VAT…; invoices with no type are "Standard")
+    // Sales split by invoice type (ML Sales, VAT, Non-VAT…; invoices with no type are "Standard").
+    // By the type itself: bills saved before the type's name was stored on them still go to their type.
+    const typeIds = [...new Set(todayInvoices.filter(i => i.invoiceType).map(i => String(i.invoiceType)))];
+    const typeNames = new Map((await InvoiceType.find({ _id: { $in: typeIds } }).select('name').lean()).map(t => [String(t._id), t.name]));
     const byType = new Map();
     for (const i of todayInvoices) {
-      const name = i.invoiceTypeName || 'Standard';
+      const name = (i.invoiceType && typeNames.get(String(i.invoiceType))) || i.invoiceTypeName || 'Standard';
       if (!byType.has(name)) byType.set(name, []);
       byType.get(name).push(i);
     }
@@ -227,9 +232,28 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       credit({ type: 'collection', label: `Customer Advances / Overpayments Received in Cash (${refIn.length})`, credit: refIn.reduce((s, r) => s + r.debit, 0),
         items: refIn.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit })) });
 
-    // Cash transfers IN today
+    // Cash that went between a till and a bank today: Cash Accounts → Transfer, and Banking → deposit /
+    // withdrawal with a cash account. Deposits are one debit line per bank (with the total), withdrawals
+    // one credit line per bank, so the cash in hand left is plain to see.
+    const bankCash = await BankTx.find({ date: df, type: { $in: ['deposit', 'withdrawal'] }, cashAccountName: { $in: cashNames } }).lean();
+    const deposits = new Map(), withdrawals = new Map();
+    const addTo = (map, bank, item) => { if (!map.has(bank)) map.set(bank, []); map.get(bank).push(item); };
     for (const t of transfersToday) {
-      if (t.toType === 'cash')
+      if (t.fromType === 'cash' && t.toType === 'bank')
+        addTo(deposits, t.toAccountName, { ref: t.reference || '—', name: `${t.fromAccountName} → ${t.toAccountName}${t.description ? ' · ' + t.description : ''}`, description: t.description || '', amount: t.amount });
+      if (t.fromType === 'bank' && t.toType === 'cash')
+        addTo(withdrawals, t.fromAccountName, { ref: t.reference || '—', name: `${t.fromAccountName} → ${t.toAccountName}${t.description ? ' · ' + t.description : ''}`, amount: t.amount });
+    }
+    for (const x of bankCash)
+      addTo(x.type === 'deposit' ? deposits : withdrawals, x.accountName, { ref: x.reference || '—',
+        name: x.type === 'deposit' ? `${x.cashAccountName} → ${x.accountName} · ${x.description}` : `${x.accountName} → ${x.cashAccountName} · ${x.description}`, description: x.description, amount: x.amount });
+    const tot = list => list.reduce((s, i) => s + i.amount, 0);
+    for (const [bank, list] of withdrawals)
+      credit({ type: 'transfer_in', label: `Cash Withdrawn from Bank — ${bank} (${list.length})`, credit: tot(list), items: list });
+
+    // Cash transfers IN today from another till
+    for (const t of transfersToday) {
+      if (t.toType === 'cash' && t.fromType === 'cash')
         credit({ type: 'transfer_in', label: `Transfer In — ${t.fromAccountName} → ${t.toAccountName}`, credit: t.amount });
     }
 
@@ -292,9 +316,13 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       }
     }
 
-    // Cash transfers OUT today (Debit)
+    // Cash deposited to the bank (Debit): one line per bank, total of the day's deposits
+    for (const [bank, list] of deposits)
+      debit({ type: 'bank_deposit', label: `Cash Deposited to Bank — ${bank} (${list.length})`, debit: tot(list), count: list.length, items: list });
+
+    // Cash transfers OUT today to another till (Debit)
     for (const t of transfersToday) {
-      if (t.fromType === 'cash') {
+      if (t.fromType === 'cash' && t.toType === 'cash') {
         rows.push({ type: 'transfer_out', label: `Transfer Out — ${t.fromAccountName} → ${t.toAccountName}`, debit: t.amount, credit: null });
         totalDebit += t.amount;
       }
