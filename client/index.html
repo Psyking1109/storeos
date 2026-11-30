@@ -1077,16 +1077,16 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 <td style="padding:11px 14px;text-align:right;font-family:var(--fm);font-weight:700;font-size:16px;color:var(--acc)">{{f(rpt.cashInHand||0)}}</td>
               </tr>
               <tr v-if="Math.abs(rpt.reportDifference||0)>0.01" style="background:rgba(224,82,82,.06)">
-                <td colspan="2" style="padding:8px 14px;font-size:12px;color:var(--red)">Credit − Debit is {{f((rpt.totalCredit||0)-(rpt.totalDebit||0))}}, but the cash accounts hold {{f(rpt.cashInHand||0)}}. Difference {{f(rpt.reportDifference)}}: usually cash taken in or paid out without selecting a cash account, or a manual balance edit.</td>
+                <td colspan="2" style="padding:8px 14px;font-size:12px;color:var(--red)">Credit − Debit is {{f((rpt.totalCredit||0)-(rpt.totalDebit||0))}}, but the tills hold {{f(rpt.cashInHand||0)}} and cheques in hand are {{f(rpt.chequesInHand||0)}}. Difference {{f(rpt.reportDifference)}}: usually cash taken in or paid out without selecting a cash account, or a manual balance edit.</td>
                 <td></td>
               </tr>
-              <tr v-if="(rpt.undepositedCheques?.total||0)>0" style="background:rgba(77,157,224,.06)">
-                <td style="padding:9px 14px;color:var(--blu)">Undeposited Cheques ({{rpt.undepositedCheques?.count}} pending)</td>
+              <tr style="background:rgba(77,157,224,.06)">
+                <td style="padding:9px 14px;color:var(--blu);font-weight:600">Cheques in Hand <span style="font-weight:400;font-size:11px;color:var(--tx3)">— received, not yet deposited</span></td>
                 <td style="padding:9px 14px"></td>
-                <td style="padding:9px 14px;text-align:right;font-family:var(--fm);font-weight:700;color:var(--blu)">{{f(rpt.undepositedCheques?.total||0)}}</td>
+                <td style="padding:9px 14px;text-align:right;font-family:var(--fm);font-weight:700;color:var(--blu)">{{f(rpt.chequesInHand||0)}}</td>
               </tr>
               <tr style="background:rgba(39,192,122,.14);border-top:2px solid rgba(39,192,122,.5)">
-                <td style="padding:12px 14px;font-weight:700;color:var(--grn);font-size:14px">Cash in Hand (Including Undeposited Cheques)</td>
+                <td style="padding:12px 14px;font-weight:700;color:var(--grn);font-size:14px">Total in Hand (Cash + Cheques) <span style="font-weight:400;font-size:11px;color:var(--tx3)">= Credit − Debit</span></td>
                 <td style="padding:12px 14px"></td>
                 <td style="padding:12px 14px;text-align:right;font-family:var(--fm);font-weight:700;font-size:19px;color:var(--grn)">{{f(rpt.cashInHandWithCheques||0)}}</td>
               </tr>
@@ -1158,8 +1158,8 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div class="card"><div class="ch"><h3>Summary</h3></div><div class="cb">
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
             <div class="tb"><div class="tr" style="display:flex;justify-content:space-between"><span>Credits</span><span class="mn cg fw">{{f(rpt.totalCredit||0)}}</span></div><div class="tr" style="display:flex;justify-content:space-between"><span>Debits</span><span class="mn cr fw">{{f(rpt.totalDebit||0)}}</span></div><div class="tr tot" style="display:flex;justify-content:space-between"><span>Cash in Hand</span><span class="mn ca" style="font-size:18px">{{f(rpt.cashInHand||0)}}</span></div></div>
-            <div class="tb"><div class="sl">Undeposited Cheques</div><div class="sv sm cb2" style="margin-top:4px">{{f(rpt.undepositedCheques?.total||0)}}</div><div class="ss">{{rpt.undepositedCheques?.count||0}} pending</div></div>
-            <div class="tb" style="background:rgba(39,192,122,.08);border-color:rgba(39,192,122,.3)"><div class="sl">Cash incl. Undeposited</div><div class="sv" style="color:var(--grn);font-size:20px;margin-top:4px">{{f(rpt.cashInHandWithCheques||0)}}</div></div>
+            <div class="tb"><div class="sl">Cheques in Hand</div><div class="sv sm cb2" style="margin-top:4px">{{f(rpt.chequesInHand||0)}}</div><div class="ss">received, not yet deposited</div></div>
+            <div class="tb" style="background:rgba(39,192,122,.08);border-color:rgba(39,192,122,.3)"><div class="sl">Total in Hand (Cash + Cheques)</div><div class="sv" style="color:var(--grn);font-size:20px;margin-top:4px">{{f(rpt.cashInHandWithCheques||0)}}</div></div>
           </div>
         </div></div>
       </template>

@@ -145,6 +145,21 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
 
     credit({ type: 'opening', label: 'Opening Cash Balance', credit: totalOpeningBalance });
 
+    // ── Cheques in hand count as in hand, like cash ──
+    // A received cheque is added once, when it comes into hand (cheques in hand at the start of the day,
+    // today's sales, or "Cheques Received"), and taken off once, when it leaves (deposited — inside Bank
+    // Deposits — passed on, or given back). Kept in the books as Cheques Receivable.
+    const RECVN = 'Cheques Receivable';
+    const chqBefore = await Ledger.aggregate([
+      { $match: { account: RECVN, date: { $lt: dayStart } } },
+      { $group: { _id: null, net: { $sum: { $subtract: ['$debit', '$credit'] } } } },
+    ]);
+    const chqOpening = Math.round(((chqBefore[0] && chqBefore[0].net) || 0) * 100) / 100;
+    const chqToday = await Ledger.find({ account: RECVN, date: df }).lean();
+    const chqClosing = Math.round((chqOpening + chqToday.reduce((s, r) => s + (r.debit || 0) - (r.credit || 0), 0)) * 100) / 100;
+    if (Math.abs(chqOpening) > 0.004)
+      credit({ type: 'opening', label: 'Cheques in Hand at Start of Day', credit: chqOpening });
+
     // Today's sales (invoices only — proformas and credit notes are not sales)
     const todayInvoices = await Invoice.find({ date: df, type: 'invoice' })
       .select('invoiceNo customerName total paid balance status invoiceTypeName invoiceType');
@@ -211,18 +226,25 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       otherBank.forEach((r, k) => toBank(r.account, 'Earlier bill / advance by transfer', items[k]));
     }
 
-    // Cheques deposited today: out of the cheques in hand, into the bank
-    const chqDeposits = await BankTx.find({ date: df, type: 'deposit', source: 'cheque' }).lean();
-    if (chqDeposits.length) {
-      const items = chqDeposits.map(x => ({ ref: x.chequeNo || x.reference || '—', name: x.description, amount: x.amount }));
-      credit({ type: 'collection', label: `Cheques Deposited — from cheques in hand (${items.length})`, credit: items.reduce((s, i) => s + i.amount, 0), items });
-      chqDeposits.forEach((x, k) => toBank(x.accountName, 'Cheque deposited', items[k]));
+    // Cheques that left hand today: deposited (into that bank's Bank Deposits), or passed on / given back
+    const chqOutRows = chqToday.filter(r => (r.credit || 0) > 0);
+    const chqSiblings = chqOutRows.length ? await Ledger.find({ sourceId: { $in: chqOutRows.map(r => r.sourceId).filter(Boolean) }, date: df, accountType: 'bank', debit: { $gt: 0 } }).lean() : [];
+    const chqGone = [];
+    for (const r of chqOutRows) {
+      const bankRow = chqSiblings.find(b => String(b.sourceId) === String(r.sourceId) && Math.abs((b.debit || 0) - r.credit) < 0.005);
+      const item = { ref: r.reference || '—', name: r.description, amount: r.credit };
+      if (bankRow) toBank(bankRow.account, 'Cheque deposited', item); else chqGone.push(item);
     }
+    if (chqGone.length)
+      debit({ type: 'expense', label: `Cheques Passed On / Returned (${chqGone.length})`, debit: chqGone.reduce((s, i) => s + i.amount, 0), count: chqGone.length, items: chqGone });
+    // Cheques that came into hand today for anything but today's bills (earlier bills, opening balances,
+    // advances, other income) — today's bills paid by cheque are already in Sales
+    const chqInOther = chqToday.filter(r => (r.debit || 0) > 0 && !(r.sourceType === 'invoice' && isToday(r)));
+    if (chqInOther.length)
+      credit({ type: 'collection', label: `Cheques Received — earlier bills, opening balances, advances, other (${chqInOther.length})`,
+        credit: chqInOther.reduce((s, r) => s + r.debit, 0), items: chqInOther.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit, invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined })) });
 
-    // Today's sales paid by cheque: in hand as a cheque, not cash (shown again below as undeposited)
-    const chqRec = receipts.filter(r => r.accountType === 'cheque' && isToday(r));
-    if (chqRec.length)
-      debit({ type: 'cheque_inward', label: `Paid by Cheque (${chqRec.length})`, debit: chqRec.reduce((s, r) => s + r.debit, 0), items: chqRec.map(recItem) });
+    // (Today's sales paid by cheque stay in hand with the cash: nothing to take off here)
 
     // Cash collected today against earlier invoices
     const collected = receipts.filter(r => r.accountType === 'cash' && !isToday(r));
@@ -370,10 +392,13 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       totalDebit,
       totalCredit,
       cashInHand,
-      cashInHandWithCheques: cashInHand + undepositedTotal,
-      undepositedCheques: { count: undepositedCheques.length, total: undepositedTotal, items: undepositedCheques },
+      // in hand at the end of the day: cash in the tills + cheques not yet deposited / passed on
+      chequesInHand: chqClosing,
+      chequesAtStart: chqOpening,
+      cashInHandWithCheques: cashInHand + chqClosing,
+      undepositedCheques: { count: undepositedCheques.length, total: chqClosing, items: undepositedCheques },
       cashAccounts: accountOpenings.map(a => ({ name: a.name, opening: a.openingBalance, balance: a.closingBalance })),
-      reportDifference: (totalCredit - totalDebit) - totalClosing,
+      reportDifference: Math.round(((totalCredit - totalDebit) - totalClosing - chqClosing) * 100) / 100,
       bankAccounts: bankAccounts.map(a => ({ name: a.name, balance: a.currentBalance }))
     });
   } catch (err) { res.status(500).json({ error: err.message }); }

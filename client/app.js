@@ -503,9 +503,9 @@ function printDailyReport(){
   const tot=(l,v,st)=>'<tr style="'+(st||'')+'"><td style="'+td+'">'+l+'</td><td style="'+td+'"></td><td style="'+tdr+'">'+v+'</td></tr>';
   html+='</tbody><tfoot><tr style="font-weight:700"><td style="'+td+'">Total</td><td style="'+tdr+'">'+f(r.totalDebit||0)+'</td><td style="'+tdr+'">'+f(r.totalCredit||0)+'</td></tr>'+
     tot('Cash in Hand',f(r.cashInHand||0),'font-weight:700');
-  if(Math.abs(r.reportDifference||0)>0.01)html+='<tr><td colspan="3" style="'+td+';color:#b42318;font-size:11px">Credit − Debit is '+f((r.totalCredit||0)-(r.totalDebit||0))+', but the cash accounts hold '+f(r.cashInHand||0)+'. Difference '+f(r.reportDifference)+'.</td></tr>';
-  if((r.undepositedCheques?.total||0)>0)html+=tot('Undeposited Cheques ('+(r.undepositedCheques.count||0)+' pending)',f(r.undepositedCheques.total));
-  html+=tot('Cash in Hand (Including Undeposited Cheques)',f(r.cashInHandWithCheques||0),'font-weight:700;color:#204d4a')+'</tfoot></table>';
+  if(Math.abs(r.reportDifference||0)>0.01)html+='<tr><td colspan="3" style="'+td+';color:#b42318;font-size:11px">Credit − Debit is '+f((r.totalCredit||0)-(r.totalDebit||0))+', but the tills hold '+f(r.cashInHand||0)+' and cheques in hand are '+f(r.chequesInHand||0)+'. Difference '+f(r.reportDifference)+'.</td></tr>';
+  html+=tot('Cheques in Hand (received, not yet deposited)',f(r.chequesInHand||0));
+  html+=tot('Total in Hand (Cash + Cheques)',f(r.cashInHandWithCheques||0),'font-weight:700;color:#204d4a')+'</tfoot></table>';
   if((r.cashAccounts||[]).length)html+='<div style="margin-top:14px;font-size:12px"><div style="font-weight:700;color:#204d4a;margin-bottom:4px">Cash Account Breakdown</div>'+
     r.cashAccounts.map(a=>'<div style="display:flex;justify-content:space-between;max-width:360px;border-bottom:1px solid #eee;padding:2px 0"><span>'+tbEsc(a.name)+'</span><span>'+f(a.balance)+'</span></div>').join('')+'</div>';
   openPrintWindow('Daily Cash Balance '+ymd(new Date(r.date)),html);
