@@ -64,19 +64,61 @@ function setNextNumber(type, next, today) {
   type.lastResetDate = new Date().toISOString();
 }
 
+// ── IRD Gazette serial (YYMMM_QQQQ_XXXXX): one count per branch code, in Counter 'ird:<branch>' ──
+// It restarts at 00001 every 1 April or 1 January when Invoice Settings says so (settings.irdResetCycle).
+// Counter.period is the year it is counting; a counter with no period yet (it never restarted before)
+// just carries on in the current year, so turning the reset on mid-year doesn't restart the count.
+function irdPeriod(cycle, date) {
+  if (cycle !== 'april' && cycle !== 'january') return 'N';
+  return periodKey({ resetCycle: 'yearly', yearStart: cycle }, date);
+}
+function irdNext(doc, cycle, date) {
+  const key = irdPeriod(cycle, date), seq = (doc && doc.seq) || 0, stored = doc && doc.period;
+  if (key === 'N') return { period: '', serial: seq + 1 };
+  if (!stored || stored[0] !== key[0]) return { period: key, serial: seq + 1 };   // first time with this setting
+  return key > stored ? { period: key, serial: 1 } : { period: stored, serial: seq + 1 };
+}
+const irdId = branch => `ird:${branch}`;
+async function peekIrdSerial(branch, cycle, date) {
+  const Counter = require('../models/Counter');
+  return irdNext(await Counter.findById(irdId(branch)), cycle, date).serial;
+}
+// Take the next serial. Only saved if nobody else took one in between (else try again).
+async function takeIrdSerial(branch, cycle, date) {
+  const Counter = require('../models/Counter');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const doc = await Counter.findById(irdId(branch));
+    const { period, serial } = irdNext(doc, cycle, date);
+    if (!doc) {
+      try { await Counter.create({ _id: irdId(branch), seq: serial, period }); return serial; }
+      catch (e) { if (e.code === 11000) continue; throw e; }   // someone created it first: go again
+    }
+    const ok = await Counter.findOneAndUpdate({ _id: doc._id, seq: doc.seq || 0, period: doc.period || { $in: [null, ''] } },
+      { $set: { seq: serial, period } }, { new: true });
+    if (ok) return serial;
+  }
+  throw new Error('Could not get an IRD invoice number — please try again');
+}
+// "Next serial" typed in Invoice Settings, or the reset setting changed: count from here in the current year
+async function setIrdNext(branch, cycle, next) {
+  const Counter = require('../models/Counter');
+  const cur = await Counter.findById(irdId(branch));
+  const n = next !== undefined ? next : irdNext(cur, cycle, new Date()).serial;
+  await Counter.findByIdAndUpdate(irdId(branch), { $set: { seq: n - 1, period: irdPeriod(cycle, new Date()) === 'N' ? '' : irdPeriod(cycle, new Date()) } }, { upsert: true });
+}
+
 // What the next invoice would be numbered (nothing is taken). Same order of rules as invoice creation
 // (routes/invoices.js): IRD Gazette numbering when it is on and the type uses it, else the type's
 // own numbering, else the standard INV-0001 numbering. typeDoc = an InvoiceType, or null for Standard.
 async function previewNumber(typeDoc, date) {
   const Settings = require('../models/Settings');
-  const Counter  = require('../models/Counter');
   const Invoice  = require('../models/Invoice');
-  const { buildIrdNumber } = require('./irdNumbering');
+  const { formatIrd } = require('./irdNumbering');
   const d = date ? new Date(date) : new Date();
   const settings = await Settings.getSingleton();
   if (settings.irdNumberingEnabled && settings.irdBranchCode && (!typeDoc || typeDoc.useIrdNumbering !== false)) {
-    const seq = ((await Counter.findById(`ird:${settings.irdBranchCode}`))?.seq || 0) + 1;
-    return { number: buildIrdNumber(d, settings.irdBranchCode, String(seq).padStart(5, '0')), scheme: 'ird' };
+    const seq = await peekIrdSerial(settings.irdBranchCode, settings.irdResetCycle, d);
+    return { number: formatIrd(settings, d, seq), scheme: 'ird' };
   }
   if (typeDoc) return { number: format(typeDoc, d, nextCounter(typeDoc, d).counter), scheme: 'type' };
   const last = await Invoice.findOne({ invoiceType: null, type: { $nin: ['proforma', 'credit_note'] }, invoiceNo: /^INV-\d+$/ }).sort({ createdAt: -1 }).select('invoiceNo').lean();
@@ -84,4 +126,4 @@ async function previewNumber(typeDoc, date) {
   return { number: `INV-${String(n).padStart(4, '0')}`, scheme: 'standard' };
 }
 
-module.exports = { periodKey, nextCounter, format, takeNumber, setNextNumber, storedKey, previewNumber };
+module.exports = { periodKey, nextCounter, format, takeNumber, setNextNumber, storedKey, previewNumber, irdPeriod, peekIrdSerial, takeIrdSerial, setIrdNext };

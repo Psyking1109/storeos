@@ -12,7 +12,7 @@ const Settings    = require('../models/Settings');
 const Cheque      = require('../models/Cheque');
 const BankStatementLine = require('../models/BankStatementLine');
 const CustomerReceipt = require('../models/CustomerReceipt');
-const { buildIrdNumber } = require('../utils/irdNumbering');
+const { formatIrd } = require('../utils/irdNumbering');
 const numbering = require('../utils/invoiceNumbering');
 const { loadTaxMap, saleTaxRows } = require('../utils/taxAccounts');
 const { requirePermission } = require('../middleware/auth');
@@ -50,9 +50,9 @@ async function nextInvoiceNumber(typeId, date, attempt = 0) {
     if (typeDoc && typeDoc.useIrdNumbering === false) useIrd = false;
   }
   if (settings.irdNumberingEnabled && settings.irdBranchCode && useIrd) {
-    const seq = await Counter.next(`ird:${settings.irdBranchCode}`); // atomic — safe under concurrent invoice creation
-    const serial = String(seq).padStart(5, '0'); // numeric only, zero-padded (matches WINPAC example: 26JUL_HQ01_00001)
-    const num = buildIrdNumber(date, settings.irdBranchCode, serial);
+    // safe under concurrent invoice creation; restarts each year if Invoice Settings says so
+    const seq = await numbering.takeIrdSerial(settings.irdBranchCode, settings.irdResetCycle, date);
+    const num = formatIrd(settings, date, seq);   // e.g. 26JUL_HQ01_00001 or 26_JUL_HQ01_0001 (Invoice Settings)
     if (num.length > 40) throw new Error(`Generated IRD invoice number exceeds 40 characters: ${num}`);
     return num;
   }

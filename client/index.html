@@ -1332,13 +1332,24 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <input v-model="irdSettings.irdBranchCode" @input="previewIrdNumber" class="fc" placeholder="e.g. HQ01" style="text-transform:uppercase"/>
           </div>
           <div class="fl" v-if="irdSettings.irdNextSerial!==undefined">
-            <label>Next serial (XXXXX)</label>
+            <label>Next serial <span style="font-size:10px;color:var(--tx3)">— your last bill no. + 1</span></label>
             <input v-model="irdSettings.irdNextSerial" type="number" min="1" step="1" class="fc" placeholder="1"/>
           </div>
+        </div>
+        <div v-if="irdSettings.irdNumberingEnabled" class="fr" style="margin-top:10px">
+          <div class="fl"><label>Year and month</label>
+            <select v-model="irdSettings.irdMonthStyle" class="fc"><option value="joined">Joined — 26NOV</option><option value="separated">Separated — 26_NOV</option></select></div>
+          <div class="fl"><label>Serial digits</label>
+            <select v-model.number="irdSettings.irdSerialDigits" class="fc"><option :value="5">5 — 00001</option><option :value="4">4 — 0001</option></select></div>
+          <div class="fl"><label>Serial restarts at 1</label>
+            <select v-model="irdSettings.irdResetCycle" class="fc"><option value="never">Never</option><option value="april">Every 1 April (financial year)</option><option value="january">Every 1 January</option></select></div>
+        </div>
+        <div v-if="irdSettings.irdNumberingEnabled" class="fr" style="margin-top:10px">
           <div class="fl">
             <label>Next Invoice Number Preview</label>
-            <div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc)">{{irdPreviewShown||'Enter a branch code above'}}</div>
+            <div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc);font-size:15px">{{irdPreviewShown||'Enter a branch code above'}}</div>
           </div>
+          <div class="fl"><label>&nbsp;</label><div style="font-size:11px;color:var(--tx3);padding-top:4px">{{irdSettings.irdResetCycle==='april'?'Goes back to '+'0'.repeat((Number(irdSettings.irdSerialDigits)===4?4:5)-1)+'1 on 1 April each year. Turning this on now keeps counting from the number above until then.':irdSettings.irdResetCycle==='january'?'Goes back to 1 on 1 January each year. Turning this on now keeps counting from the number above until then.':'Keeps counting forever.'}}</div></div>
         </div>
         <div v-if="irdSettingsErr" class="al al-d" style="margin-top:10px">{{irdSettingsErr}}</div>
         <div style="margin-top:14px"><button class="btn btn-p" @click="saveIrdSettings" :disabled="savingIrd">{{savingIrd?'Saving...':'Save Settings'}}</button></div>
