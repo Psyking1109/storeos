@@ -1580,9 +1580,21 @@ const invTypePreview=computed(()=>{const t=eInvType.value||{};
   const nx=Number(t.nextNumber);return (t.prefix||'PREFIX')+'-'+todayStr+'-'+String(Number.isInteger(nx)&&nx>0?nx:1).padStart(+t.padLength||4,'0');});
 const cycleLabel=t=>t.resetCycle==='yearly'?(t.yearStart==='april'?'yearly (1 Apr – 31 Mar)':'yearly (1 Jan – 31 Dec)'):t.resetCycle;
 async function saveInvType(){if(!eInvType.value.name||!eInvType.value.prefix){mErr.value='Name and prefix required';return;}
-  const nx=Number(eInvType.value.nextNumber);if(!Number.isInteger(nx)||nx<1){mErr.value='Next number must be a whole number of 1 or more';return;}
-  const body={...eInvType.value,nextNumber:nx};delete body.nextPreview;delete body.lastCounter;delete body.periodKey;delete body.lastResetDate;
-  saving.value=true;mErr.value='';try{if(eInvType.value._id)await api('PUT','/invoice-types/'+eInvType.value._id,body);else await api('POST','/invoice-types',body);mInvType.value=false;loadInvTypes();}catch(e){mErr.value=e.message;}saving.value=false;}
+  // With IRD numbering the next number is the shared IRD serial (saved to Invoice Settings), not the type's own
+  const ird=invTypeUsesIrd.value;const ser=irdSettings.value.irdNextSerial;
+  const serChanged=ird&&ser!==''&&ser!==null&&ser!==undefined&&String(ser)!==String(irdSerialOrig.value);
+  if(serChanged&&(!Number.isInteger(Number(ser))||Number(ser)<1)){mErr.value='Next IRD serial must be a whole number of 1 or more';return;}
+  const nx=Number(eInvType.value.nextNumber);
+  if(!ird&&(!Number.isInteger(nx)||nx<1)){mErr.value='Next number must be a whole number of 1 or more';return;}
+  const body={...eInvType.value};delete body.nextPreview;delete body.numberScheme;delete body.lastCounter;delete body.periodKey;delete body.lastResetDate;
+  if(ird||!Number.isInteger(nx)||nx<1)delete body.nextNumber;else body.nextNumber=nx;
+  saving.value=true;mErr.value='';
+  try{
+    if(serChanged)await api('PUT','/settings',{irdNextSerial:Number(ser)});
+    if(eInvType.value._id)await api('PUT','/invoice-types/'+eInvType.value._id,body);else await api('POST','/invoice-types',body);
+    mInvType.value=false;loadInvTypes();loadIrdSettings();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
 async function delInvType(id){if(!confirm('Delete?'))return;try{await api('DELETE','/invoice-types/'+id);loadInvTypes();}catch(e){alert(e.message);}}
 function openLoc(l){eLoc.value=l?{...l}:{name:'',code:'',description:''};mLoc.value=true;}
 async function saveLoc(){if(!eLoc.value.name){alert('Name required');return;}saving.value=true;try{if(eLoc.value._id)await api('PUT','/locations/'+eLoc.value._id,eLoc.value);else await api('POST','/locations',eLoc.value);mLoc.value=false;loadLocs();}catch(e){alert(e.message);}saving.value=false;}
