@@ -503,7 +503,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <span v-if="i.converted" style="font-size:9px;background:rgba(39,192,122,.15);color:var(--grn);padding:1px 5px;border-radius:3px;margin-left:4px;font-family:var(--fm)">CONVERTED</span>
             <div v-if="i.convertedFromNo" style="font-size:10px;color:var(--tx3);margin-top:2px">From {{i.convertedFromNo}}</div>
             <div v-if="i.convertedToNo" style="font-size:10px;color:var(--acc);margin-top:2px">→ {{i.convertedToNo}}</div>
-            <div v-if="pg==='undel'" style="font-size:10px;color:var(--org);margin-top:2px">{{i.items.reduce((s,it)=>s+(it.pendingQty||0),0).toFixed(2)}} units pending</div>
+            <div v-if="pg==='undel'" style="font-size:10px;color:var(--org);margin-top:2px">{{i.items.reduce((s,it)=>s+n(it.pendingQty),0).toFixed(2)}} units pending</div>
           </td>
           <td class="mn cm" style="font-size:11px">{{i.invoiceTypeName||'—'}}</td>
           <td>{{i.customerName}}</td><td class="mn cm">{{fd(i.date)}}</td>
@@ -568,8 +568,10 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <tr v-for="c in custs" :key="c._id">
           <td style="font-weight:600;color:var(--txt)">{{c.name}}</td><td class="mn">{{c.phone||'—'}}</td>
           <td class="mn cm" style="font-size:11px">{{c.tin||'—'}}</td>
-          <td class="mn" style="text-align:right" :class="c.balance>0?'cr':'cg'">{{f(c.balance)}}</td>
-          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button><button class="btn btn-b btn-sm" @click="openPartyStmt('customer',c)">Statement</button></div></td>
+          <td class="mn" style="text-align:right" :class="c.balance>0?'cr':'cg'">{{f(c.balance)}}
+            <div v-if="n(c.openingDue)" style="font-size:10px;color:var(--tx3)">incl. opening {{n(c.openingDue)>0?'due':'credit'}} {{f(Math.abs(n(c.openingDue)))}}</div>
+          </td>
+          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button><button class="btn btn-b btn-sm" @click="openPartyStmt('customer',c)">Statement</button><button v-if="n(c.openingBalance)" class="btn btn-o btn-sm" @click="openOpPay(c)" :title="n(c.openingDue)>0?'Record money received on the opening balance':n(c.openingDue)<0?'Record paying back the opening credit':'Opening balance settled'">Opening</button></div></td>
         </tr>
         <tr v-if="!custs.length"><td colspan="5" class="emp"><div class="eic">👥</div><div>No customers</div></td></tr>
       </tbody>
@@ -747,9 +749,16 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div v-for="a in baccs" :key="a._id" class="sc" :class="a.currentBalance>=0?'g':'r'">
           <div class="sl">{{a.type}}</div>
           <div style="font-weight:700;color:var(--txt);font-size:14px;margin-bottom:4px">{{a.name}}</div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Current balance</div>
           <div class="sv" :class="a.currentBalance>=0?'cg':'cr'">{{f(a.currentBalance)}}</div>
           <div class="ss">{{a.bank}}{{a.accountNumber?' · '+a.accountNumber:''}}</div>
-          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button></div>
+          <div style="margin-top:8px;font-size:12px;display:grid;grid-template-columns:1fr auto;gap:2px 10px">
+            <span style="color:var(--tx3)">Available balance</span><span class="mn" :class="n(a.availableBalance)>=0?'':'cr'">{{f(a.availableBalance)}}</span>
+            <template v-if="n(a.unclearedCheques)||n(a.heldFunds)"><span style="color:var(--tx3);font-size:11px">· not yet cleared</span><span class="mn" style="font-size:11px;color:var(--tx3)">{{f(n(a.unclearedCheques)+n(a.heldFunds))}}</span></template>
+            <span style="color:var(--tx3)">Overdraft approved</span><span class="mn">{{f(a.overdraftLimit)}}</span>
+            <template v-if="n(a.overdraftLimit)"><span style="color:var(--tx3)">Available incl. overdraft</span><span class="mn" :class="n(a.availableWithOverdraft)>=0?'cg':'cr'" style="font-weight:700">{{f(a.availableWithOverdraft)}}</span></template>
+          </div>
+          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
         </div>
         <div v-if="!baccs.length" class="sc b" style="cursor:pointer" @click="openBAcc()"><div style="font-size:28px;margin-bottom:8px">🏦</div><div style="color:var(--tx2)">Add first bank account</div></div>
       </div>
@@ -2190,8 +2199,61 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div class="fr"><div class="fl"><label>Phone</label><input v-model="eCust.phone" class="fc"/></div><div class="fl"><label>Email</label><input v-model="eCust.email" class="fc" type="email"/></div></div>
       <div class="fl"><label>TIN — Tax Identification Number <span style="color:var(--tx3);font-size:10px">(shown on tax invoices)</span></label><input v-model="eCust.tin" class="fc" placeholder="e.g. 123456789V"/></div>
       <div class="fl"><label>Address</label><textarea v-model="eCust.address" class="fc" rows="2"></textarea></div>
-    </div></div>
+      <div class="fr">
+        <div class="fl"><label>Opening Balance (LKR) <span style="color:var(--tx3);font-size:10px">+ they owe you · − you owe them</span></label>
+          <input v-model="eCust.openingBalance" type="number" step="0.01" class="fc" placeholder="0.00" @blur="eCust.openingBalance=Math.round(n(eCust.openingBalance)*100)/100"/></div>
+        <div class="fl"><label>As at</label><input v-model="eCust.openingBalanceDate" type="date" class="fc"/></div>
+      </div>
+      <div v-if="n(eCust.openingBalance)" style="font-size:11px;margin-top:-4px" :class="n(eCust.openingBalance)>0?'cr':'cg'">
+        {{n(eCust.openingBalance)>0?'The customer owes you '+f(n(eCust.openingBalance))+' brought forward':'You owe the customer '+f(-n(eCust.openingBalance))+' (advance / credit) brought forward'}}
+      </div>
+      <div v-if="eCust._id&&(eCust.openingPayments||[]).length" style="font-size:11px;color:var(--tx3)">{{f((eCust.openingPayments||[]).reduce((s,p)=>s+n(p.amount),0))}} has been settled on the opening balance, so it can't go below that or change sign.</div>
+    </div>
+    <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div></div>
     <div class="mf"><button class="btn btn-o" @click="mCust=false">Cancel</button><button class="btn btn-p" @click="saveCust" :disabled="saving">Save</button></div>
+  </div>
+</div>
+
+<!-- CUSTOMER OPENING BALANCE PAYMENTS -->
+<div class="mo" v-if="mOpPay&&opCust" @click.self="mOpPay=false">
+  <div class="md md-sm"><div class="mh"><h3>Opening Balance — {{opCust.name}}</h3><button class="xbtn" @click="mOpPay=false">×</button></div>
+    <div class="mb">
+      <div class="fr" style="margin-bottom:10px">
+        <div class="fl"><label>Opening balance</label><div class="fc mn" :class="n(opCust.openingBalance)>0?'cr':'cg'">{{f(opCust.openingBalance)}}</div></div>
+        <div class="fl"><label>{{n(opCust.openingDue)>=0?'Still to receive':'Still to pay back'}}</label><div class="fc mn" style="font-weight:700">{{f(Math.abs(n(opCust.openingDue)))}}</div></div>
+      </div>
+      <template v-if="n(opCust.openingDue)">
+        <div class="fg">
+          <div class="fr">
+            <div class="fl"><label>{{n(opCust.openingDue)>0?'Amount received':'Amount paid back'}} *</label><input v-model="eOpPay.amount" type="number" step="0.01" min="0" class="fc" @blur="eOpPay.amount=Math.round(n(eOpPay.amount)*100)/100"/></div>
+            <div class="fl"><label>Date *</label><input v-model="eOpPay.date" type="date" class="fc"/></div>
+          </div>
+          <div class="fr">
+            <div class="fl"><label>{{n(opCust.openingDue)>0?'Received into':'Paid from'}}</label><select v-model="eOpPay.paymentMode" class="fc"><option value="cash">Cash</option><option value="bank">Bank</option></select></div>
+            <div class="fl" v-if="eOpPay.paymentMode==='cash'"><label>Cash Account *</label><select v-model="eOpPay.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            <div class="fl" v-else><label>Bank Account *</label><select v-model="eOpPay.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+          </div>
+          <div class="fr">
+            <div class="fl"><label>Reference</label><input v-model="eOpPay.reference" class="fc" placeholder="Receipt / slip no."/></div>
+            <div class="fl"><label>Note</label><input v-model="eOpPay.note" class="fc"/></div>
+          </div>
+        </div>
+      </template>
+      <div v-else class="al" style="background:var(--sur2);color:var(--tx2)">The opening balance is fully settled.</div>
+      <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div>
+      <div v-if="(opCust.openingPayments||[]).length" style="margin-top:12px">
+        <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:4px">Recorded</div>
+        <table><tbody>
+          <tr v-for="p in opCust.openingPayments" :key="p._id">
+            <td class="mn" style="font-size:11px">{{String(p.date||'').slice(0,10)}}</td>
+            <td style="font-size:12px">{{p.accountName}}<span v-if="p.reference" style="color:var(--tx3)"> · {{p.reference}}</span></td>
+            <td class="mn" style="text-align:right">{{f(p.amount)}}</td>
+            <td style="width:30px"><button class="btn btn-d btn-sm" @click="delOpPay(p)" :disabled="saving" title="Delete">×</button></td>
+          </tr>
+        </tbody></table>
+      </div>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="mOpPay=false">Close</button><button v-if="n(opCust.openingDue)" class="btn btn-p" @click="saveOpPay" :disabled="saving">{{n(opCust.openingDue)>0?'Record Receipt':'Record Payment'}}</button></div>
   </div>
 </div>
 
@@ -2597,8 +2659,23 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div class="fl"><label>Account Name *</label><input v-model="eBAcc.name" class="fc" placeholder="e.g. HNB Current Account"/></div>
       <div class="fr"><div class="fl"><label>Bank</label><input v-model="eBAcc.bank" class="fc" placeholder="e.g. HNB"/></div><div class="fl"><label>Branch</label><input v-model="eBAcc.branch" class="fc"/></div></div>
       <div class="fr"><div class="fl"><label>Account Number</label><input v-model="eBAcc.accountNumber" class="fc"/></div><div class="fl"><label>Type</label><select v-model="eBAcc.type" class="fc"><option value="current">Current</option><option value="savings">Savings</option><option value="fixed">Fixed Deposit</option></select></div></div>
-      <div class="fl"><label>Opening Balance (LKR)</label><input v-model="eBAcc.openingBalance" type="number" step="0.01" class="fc" :disabled="!!eBAcc._id" @blur="eBAcc.openingBalance=+eBAcc.openingBalance||0"/></div>
-    </div></div>
+      <template v-if="!eBAcc._id">
+        <div class="fr">
+          <div class="fl"><label>Opening Current Balance (LKR)</label><input v-model="eBAcc.openingBalance" type="number" step="0.01" class="fc" @blur="eBAcc.openingBalance=Math.round(n(eBAcc.openingBalance)*100)/100"/></div>
+          <div class="fl"><label>Opening Available Balance (LKR)</label><input v-model="eBAcc.openingAvailableBalance" type="number" step="0.01" class="fc" :placeholder="'Same as current: '+f(n(eBAcc.openingBalance))"/></div>
+        </div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:-4px">Enter both as the bank shows them, without the overdraft. A negative current balance means the account is overdrawn. Leave available empty if it is the same as current.</div>
+      </template>
+      <template v-else>
+        <div class="fr">
+          <div class="fl"><label>Opening Current Balance (LKR)</label><input :value="f(eBAcc.openingBalance)" class="fc" disabled/></div>
+          <div class="fl"><label>Available Balance now (LKR)</label><input v-model="eBAcc.availableBalance" type="number" step="0.01" class="fc"/></div>
+        </div>
+        <div style="font-size:11px;color:var(--tx3);margin-top:-4px">Current balance now: {{f(eBAcc.currentBalance)}}. Change the available balance to what the bank shows today (without the overdraft) when funds on hold have cleared. Received cheques deposited here are counted as not cleared until marked cleared on the Cheques page.</div>
+      </template>
+      <div class="fl"><label>Overdraft Approved (LKR) <span style="color:var(--tx3);font-size:10px">limit the bank approved — 0 if none</span></label><input v-model="eBAcc.overdraftLimit" type="number" step="0.01" min="0" class="fc" @blur="eBAcc.overdraftLimit=Math.round(n(eBAcc.overdraftLimit)*100)/100"/></div>
+    </div>
+    <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div></div>
     <div class="mf"><button class="btn btn-o" @click="mBAcc=false">Cancel</button><button class="btn btn-p" @click="saveBAcc" :disabled="saving">Save</button></div>
   </div>
 </div>
@@ -2867,7 +2944,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         </div>
       </div>
       <!-- Items Table -->
-      <div v-if="nInv.items.length" style="font-size:11px;color:var(--tx3);margin-bottom:4px;text-align:right">{{nInv.items.length}} item{{nInv.items.length!==1?'s':''}} · {{nInv.items.reduce((s,i)=>s+i.qty,0).toFixed(2)}} units total</div>
+      <div v-if="nInv.items.length" style="font-size:11px;color:var(--tx3);margin-bottom:4px;text-align:right">{{nInv.items.length}} item{{nInv.items.length!==1?'s':''}} · {{nInv.items.reduce((s,i)=>s+n(i.qty),0).toFixed(2)}} units total</div>
       <table class="itbl">
         <thead><tr><th>Product</th><th>Qty</th><th>Unit/Mode</th><th>Price</th><th>Taxes</th><th style="text-align:right">Tax Amt</th><th style="text-align:right">Line Total</th><th></th></tr></thead>
         <tbody>

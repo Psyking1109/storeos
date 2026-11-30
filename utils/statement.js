@@ -12,6 +12,7 @@ const Ledger   = require('../models/Ledger');
 const Invoice  = require('../models/Invoice');
 const Purchase = require('../models/Purchase');
 const Cheque   = require('../models/Cheque');
+const { openingDue } = require('./customerOpening');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -25,6 +26,7 @@ function range(q) {
 
 function rowType(e, docs) {
   if (e.sourceType === 'cheque') return 'Cheque';
+  if (e.sourceType === 'customer') return e.narration === 'opening' ? 'Opening balance' : e.credit > 0 ? 'Payment' : 'Refund';
   const doc = docs.get(String(e.sourceId));
   if (doc && doc.type === 'credit_note') return 'Credit note';
   if (e.sourceType === 'invoice') return e.debit > 0 ? 'Invoice' : 'Payment';
@@ -69,8 +71,10 @@ async function customerStatement(customer, q) {
   const open = docs.filter(d => d.type === 'invoice');
   const out = await build({
     account: 'Accounts Receivable', sign: 1, docs: docMap, from, to,
-    sources: [{ sourceType: 'invoice', sourceId: { $in: docs.map(d => d._id) } }, { sourceType: 'cheque', sourceId: { $in: chqIds } }],
-    systemBalance: open.reduce((s, d) => s + (d.balance || 0), 0),
+    sources: [{ sourceType: 'invoice', sourceId: { $in: docs.map(d => d._id) } }, { sourceType: 'cheque', sourceId: { $in: chqIds } },
+      // Opening balance and the money received / paid back on it (utils/customerOpening.js)
+      { sourceType: 'customer', sourceId: { $in: [customer._id, ...(customer.openingPayments || []).map(p => p._id)] } }],
+    systemBalance: open.reduce((s, d) => s + (d.balance || 0), 0) + openingDue(customer),
   });
   // Ageing of what is still unpaid today, by days since each invoice fell due (due date, else invoice date)
   const now = Date.now(), ageing = { current: 0, d30: 0, d60: 0, d90: 0 };
@@ -78,6 +82,12 @@ async function customerStatement(customer, q) {
     if (!(d.balance > 0.004)) continue;
     const days = (now - new Date(d.dueDate || d.date).getTime()) / 86400000;
     ageing[days >= 90 ? 'd90' : days >= 60 ? 'd60' : days >= 30 ? 'd30' : 'current'] += d.balance;
+  }
+  // What is left of a brought-forward balance they owe us is counted from its date
+  const obDue = openingDue(customer);
+  if (obDue > 0.004) {
+    const days = (now - new Date(customer.openingBalanceDate || customer.createdAt || now).getTime()) / 86400000;
+    ageing[days >= 90 ? 'd90' : days >= 60 ? 'd60' : days >= 30 ? 'd30' : 'current'] += obDue;
   }
   for (const k of Object.keys(ageing)) ageing[k] = r2(ageing[k]);
   return { party: { name: customer.name, address: customer.address || '', phone: customer.phone || '', email: customer.email || '', tin: customer.tin || '' },

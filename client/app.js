@@ -1,6 +1,6 @@
 document.addEventListener('DOMContentLoaded',function(){
 const {createApp,ref,computed,watch,onMounted}=Vue;
-createApp({setup(){
+const app=createApp({setup(){
 // Local calendar date (toISOString alone is UTC: before 05:30 in Sri Lanka it would give yesterday)
 const ymd=dt=>new Date(dt.getTime()-dt.getTimezoneOffset()*60000).toISOString().slice(0,10);
 const today=ymd(new Date());
@@ -1287,8 +1287,42 @@ function poSpreadPreview(items,lcs){
 }
 function openNewPO(type){nPO.value=fPO(type);poSrch.value='';poSrchRes.value=[];mErr.value='';loadSupps();loadTxRates();loadCas();loadBaccs();mPO.value=true;}
 async function savePO(){if(!nPO.value.items.length){mErr.value='Add at least one item';return;}if(+nPO.value.paid>0){const pe=payAccountErr(nPO.value.paymentMode,nPO.value.cashAccount,nPO.value.bankAccount,nPO.value.chequeNo,'out');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/purchases',nPO.value);mPO.value=false;loadPOs();}catch(e){mErr.value=e.message;}saving.value=false;}
-function openCust(c){eCust.value=c?{...c}:{name:'',phone:'',email:'',tin:'',address:''};mCust.value=true;}
-async function saveCust(){saving.value=true;try{if(eCust.value._id)await api('PUT','/customers/'+eCust.value._id,eCust.value);else await api('POST','/customers',eCust.value);mCust.value=false;loadCusts();}catch(e){alert(e.message);}saving.value=false;}
+// Opening balance: + they owe us, − we owe them (an advance / credit). Dated when it was brought forward.
+function openCust(c){
+  eCust.value=c?{...c,openingBalance:n(c.openingBalance),openingBalanceDate:c.openingBalanceDate?ymd(new Date(c.openingBalanceDate)):(c.createdAt?ymd(new Date(c.createdAt)):today)}
+    :{name:'',phone:'',email:'',tin:'',address:'',openingBalance:0,openingBalanceDate:today};
+  mErr.value='';mCust.value=true;}
+async function saveCust(){
+  const c=eCust.value;
+  if(!String(c.name||'').trim()){mErr.value='Name is required';return;}
+  if(n(c.openingBalance)&&!c.openingBalanceDate){mErr.value='Enter the date of the opening balance';return;}
+  const body={...c,openingBalance:Math.round(n(c.openingBalance)*100)/100};
+  delete body.balance;delete body.openingDue;delete body.openingPayments;
+  saving.value=true;mErr.value='';
+  try{if(c._id)await api('PUT','/customers/'+c._id,body);else await api('POST','/customers',body);mCust.value=false;loadCusts();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
+// Money received on a customer's opening balance (or paid back when it is a credit)
+const mOpPay=ref(false);const opCust=ref(null);const eOpPay=ref({});
+function openOpPay(c){opCust.value=c;eOpPay.value={amount:Math.abs(n(c.openingDue)),date:today,paymentMode:'cash',cashAccount:'',bankAccount:'',reference:'',note:''};mErr.value='';loadCas();loadBaccs();mOpPay.value=true;}
+async function saveOpPay(){
+  const p=eOpPay.value,c=opCust.value;if(!c)return;
+  if(!(n(p.amount)>0)){mErr.value='Enter the amount';return;}
+  if(n(p.amount)>Math.abs(n(c.openingDue))+0.004){mErr.value='Only '+f(Math.abs(n(c.openingDue)))+' is left open on the opening balance';return;}
+  if(!p.date){mErr.value='Enter the date';return;}
+  if(p.paymentMode==='cash'&&!p.cashAccount){mErr.value='Select the cash account';return;}
+  if(p.paymentMode==='bank'&&!p.bankAccount){mErr.value='Select the bank account';return;}
+  saving.value=true;mErr.value='';
+  try{opCust.value=await api('POST','/customers/'+c._id+'/opening-payments',{...p,amount:n(p.amount),cashAccount:p.paymentMode==='cash'?p.cashAccount:undefined,bankAccount:p.paymentMode==='bank'?p.bankAccount:undefined});
+    eOpPay.value={...p,amount:Math.abs(n(opCust.value.openingDue)),reference:'',note:''};loadCusts();loadCas();loadBaccs();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
+async function delOpPay(pay){
+  const c=opCust.value;if(!c||!confirm('Delete this payment of '+f(pay.amount)+'? The money comes back out of '+(pay.accountName||'the account')+'.'))return;
+  saving.value=true;mErr.value='';
+  try{opCust.value=await api('DELETE','/customers/'+c._id+'/opening-payments/'+pay._id);eOpPay.value.amount=Math.abs(n(opCust.value.openingDue));loadCusts();loadCas();loadBaccs();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
 function openSupp(s){eSupp.value=s?{...s,brands:[...(s.brands||[])]}:{name:'',phone:'',email:'',address:'',brands:[]};suppBrandIn.value='';mSupp.value=true;}
 async function saveSupp(){addSuppBrand();saving.value=true;try{if(eSupp.value._id)await api('PUT','/suppliers/'+eSupp.value._id,eSupp.value);else await api('POST','/suppliers',eSupp.value);mSupp.value=false;loadSupps();loadBrands();}catch(e){alert(e.message);}saving.value=false;}
 // Brands a supplier sells: picked from existing brands or typed new (same name ignoring case = same brand)
@@ -1339,8 +1373,35 @@ async function saveExp(){
 async function delExp(id){if(!confirm('Delete expense?'))return;try{await api('DELETE','/expenses/'+id);loadExps();loadCas();loadBaccs();}catch(e){alert(e.message);}}
 function openPay(doc,type){payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
 async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return;}const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
-function openBAcc(a){eBAcc.value=a?{...a}:{name:'',bank:'',branch:'',accountNumber:'',type:'current',openingBalance:0};mErr.value='';mBAcc.value=true;}
-async function saveBAcc(){if(!eBAcc.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eBAcc.value._id)await api('PUT','/banking/accounts/'+eBAcc.value._id,eBAcc.value);else await api('POST','/banking/accounts',eBAcc.value);mBAcc.value=false;loadBaccs();}catch(e){mErr.value=e.message;}saving.value=false;}
+// New account: opening current + available balance (as the bank showed them) and the overdraft approved.
+// Edit: the available balance the bank shows now (sets the funds on hold) and the overdraft approved.
+function openBAcc(a){
+  eBAcc.value=a?{...a,overdraftLimit:n(a.overdraftLimit),availableBalance:n(a.availableBalance),_origAvailable:n(a.availableBalance)}
+    :{name:'',bank:'',branch:'',accountNumber:'',type:'current',openingBalance:0,openingAvailableBalance:'',overdraftLimit:0};
+  mErr.value='';mBAcc.value=true;}
+async function saveBAcc(){
+  const a=eBAcc.value;
+  if(!String(a.name||'').trim()){mErr.value='Name required';return;}
+  if(n(a.overdraftLimit)<0){mErr.value='Overdraft approved can\'t be negative';return;}
+  const r=x=>Math.round(n(x)*100)/100;
+  const body={name:a.name,bank:a.bank,branch:a.branch,accountNumber:a.accountNumber,type:a.type,currency:a.currency,notes:a.notes,overdraftLimit:r(a.overdraftLimit)};
+  Object.keys(body).forEach(k=>body[k]===undefined&&delete body[k]);
+  if(a._id){
+    body.openingBalance=r(a.openingBalance);
+    // only when it was changed here: otherwise payments made since the form opened would be put on hold
+    if(a.availableBalance!==''&&a.availableBalance!==null&&r(a.availableBalance)!==r(a._origAvailable))body.availableBalance=r(a.availableBalance);
+  }else{
+    body.openingBalance=r(a.openingBalance);
+    if(a.openingAvailableBalance!==''&&a.openingAvailableBalance!==null&&a.openingAvailableBalance!==undefined)body.openingAvailableBalance=r(a.openingAvailableBalance);
+  }
+  saving.value=true;mErr.value='';
+  try{if(a._id)await api('PUT','/banking/accounts/'+a._id,body);else await api('POST','/banking/accounts',body);mBAcc.value=false;loadBaccs();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
+async function delBAcc(a){
+  if(!confirm('Delete bank account "'+a.name+'"?\n\nAn account that was never used is removed completely. One with transactions is closed instead (its history stays in the books) — its balance must be 0.00 first.'))return;
+  try{const r=await api('DELETE','/banking/accounts/'+a._id);alert(r.message||'Done');loadBaccs();}
+  catch(e){alert(e.message);}}
 function openBTx(){eBTx.value={type:'deposit',account:'',toAccount:'',counter:'',amount:0,date:today,description:'',chequeNo:'',reference:'',cleared:true};mErr.value='';loadCas();if(!ledgerAccs.value.length)loadLedgerAccs();mBTx.value=true;}
 async function saveBTx(){const t=eBTx.value;if(!t.account||!(+t.amount>0)){mErr.value='Bank account and amount required';return;}if(t.type==='transfer'&&!t.toAccount){mErr.value='Select the account to transfer to';return;}if(t.type!=='transfer'&&!t.counter){mErr.value=t.type==='deposit'?'Choose where the money came from':'Choose where the money went';return;}if(!t.description){mErr.value='Description required';return;}
   const body={...t};delete body.counter;if(t.type!=='transfer'){const[kind,val]=t.counter.split(':');if(kind==='cash')body.cashAccount=val;else body.contraAccount=t.counter.slice(7);}
@@ -1926,9 +1987,9 @@ tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
 previewInvNo,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
-openCust,saveCust,openSupp,saveSupp,viewSuppHist,
+openCust,saveCust,mOpPay,opCust,eOpPay,openOpPay,saveOpPay,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
-openBAcc,saveBAcc,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
+openBAcc,saveBAcc,delBAcc,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
@@ -1943,7 +2004,36 @@ irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSet
   tbTo,tbHealth,tbHealthOpen,mTbDrill,tbDrill,loadTbHealth,openLedgerSource,openTbAccount,tbCanOpen,tbDrCr,printTrialBalance,downloadTbCsv,ledgerAccs,mLedgerAcc,eLedgerAcc,mJournalEntry,eJournalEntry,openJournalEntry,saveJournalEntry,mQuickJournal,eQuickJournal,qjAccountGroups,openQuickJournal,onQJTypeChange,onQJDebitChange,onQJCreditChange,saveQuickJournal,mLedgerAccDetail,ledgerAccDetail,mEditLedgerEntry,eEditLedgerEntry,editLedgerEntry,saveLedgerEntry,delLedgerEntry,ledgerAccsByType,loadLedgerAccs,openLedgerAcc,saveLedgerAcc,delLedgerAcc,viewLedgerAcc,trialBalance,loadTrialBalance,expAccFilter,onLedgerAccChange,
   reconAccount,reconLines,reconTab,reconSuggestions,reconBatchSuggestion,reconSuggLoading,reconLoading,reconImporting,reconSummary,reconDifference,csvText,csvPreview,csvMap,mReconImport,mReconMatch,mReconSplit,mReconBankOnly,reconActiveLine,splitParts,splitInvSearch,splitInvResults,bankOnlyKind,bankOnlyLabel,splitTotal,splitBalanced,
   loadReconLines,loadReconSummary,importCsv,openMatch,confirmMatch,acceptSuggestion,acceptBatch,splitLine,srchSplitInv,pickSplitInv,saveSplit,bookBankOnly,saveBookBankOnly,ignoreLine,undoReconcile};
-}}).mount('#app');
+}});
+// A screen that throws while drawing leaves Vue's page half-drawn or blank (a dark, black page).
+// Log it, and offer a reload: full screen if the app went blank, otherwise a banner at the top.
+// (Vue reports drawing errors as "render function", or as error code runtime-1 in its production build.)
+app.config.errorHandler=(err,inst,info)=>{
+  console.error('[StoreOS]',info,err);
+  const drawing=/render|runtime-1$/.test(String(info||''));
+  setTimeout(()=>{
+    const root=document.getElementById('app');
+    const blank=!root||!root.innerText.trim();
+    if(!blank&&!drawing)return;
+    const old=document.getElementById('sos-crash');
+    if(old&&(!blank||old.dataset.full))return;
+    if(old)old.remove();
+    const box=document.createElement('div');box.id='sos-crash';
+    const msg='<b>Something went wrong on this screen.</b> <span style="color:#8b949e">Reload to continue — anything not saved here will need to be entered again.</span>';
+    if(blank){
+      box.dataset.full='1';
+      box.style.cssText='position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0d1117;color:#e6edf3;font:14px system-ui,sans-serif;z-index:99999';
+      box.innerHTML='<div style="text-align:center;max-width:380px;padding:20px;line-height:1.6">'+msg+'<div style="margin-top:16px"><button data-r style="padding:8px 18px;border-radius:6px;border:0;background:#f5a623;color:#111;font-weight:600;cursor:pointer">Reload</button></div></div>';
+    }else{
+      box.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);display:flex;gap:12px;align-items:center;padding:10px 14px;border-radius:8px;background:#2d1b1b;border:1px solid #f85149;color:#e6edf3;font:13px system-ui,sans-serif;z-index:99999;box-shadow:0 6px 24px rgba(0,0,0,.5)';
+      box.innerHTML='<div>'+msg+'</div><button data-r style="padding:6px 14px;border-radius:6px;border:0;background:#f5a623;color:#111;font-weight:600;cursor:pointer;white-space:nowrap">Reload</button><button data-x title="Dismiss" style="background:none;border:0;color:#8b949e;font-size:18px;cursor:pointer">×</button>';
+      box.querySelector('[data-x]').onclick=()=>box.remove();
+    }
+    box.querySelector('[data-r]').onclick=()=>location.reload();
+    document.body.appendChild(box);
+  },0);
+};
+app.mount('#app');
 });
 
 

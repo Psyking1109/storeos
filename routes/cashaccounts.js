@@ -258,6 +258,14 @@ router.get('/:id/ledger', requireAuth, manage, async (req, res) => {
       else if (r.credit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'debit', amount: r.credit, source: 'invoice', sourceId: r.sourceId, editable: false });
     }
 
+    // Money received on / paid back for customers' opening balances in this till
+    const custRows = await Ledger.find({ sourceType: 'customer', narration: 'opening-payment', accountType: 'cash', account: acc.name,
+      ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}) }).lean();
+    for (const r of custRows) {
+      if (r.debit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'credit', amount: r.debit, source: 'customer', sourceId: r.sourceId, editable: false });
+      else if (r.credit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'debit', amount: r.credit, source: 'customer', sourceId: r.sourceId, editable: false });
+    }
+
     // Expenses paid FROM this account
     const expQ = { cashAccount: req.params.id };
     if (Object.keys(dateFilter).length) expQ.date = dateFilter;

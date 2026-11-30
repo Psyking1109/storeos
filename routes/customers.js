@@ -5,6 +5,12 @@ const Invoice = require('../models/Invoice');
 const { requirePermission } = require('../middleware/auth');
 const { customerStatement } = require('../utils/statement');
 const escapeRegex = require('../utils/escapeRegex');
+const { setOpening, addPayment, deletePayment, withOpening, parseOpening, parseDate, checkOpening } = require('../utils/customerOpening');
+
+// The opening balance has its own route logic: never let a plain field update touch it
+const OPENING_FIELDS = ['balance', 'openingBalance', 'openingBalanceDate', 'openingPayments', '_id', 'createdAt', 'updatedAt'];
+const plainFields = body => { const d = { ...body }; for (const k of OPENING_FIELDS) delete d[k]; return d; };
+const send = (res, err, fallback) => res.status(err.status || fallback).json({ error: err.message });
 
 router.get('/', async (req, res) => {
   try {
@@ -12,7 +18,7 @@ router.get('/', async (req, res) => {
     let query = { active: true };
     if (search) query.name = { $regex: escapeRegex(search), $options: 'i' };
     const customers = await Customer.find(query).sort({ name: 1 });
-    res.json(customers);
+    res.json(customers.map(withOpening));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -32,28 +38,47 @@ router.get('/:id', async (req, res) => {
     const customer = await Customer.findById(req.params.id);
     if (!customer) return res.status(404).json({ error: 'Not found' });
     const invoices = await Invoice.find({ customer: req.params.id, type: 'invoice' }).sort({ date: -1 }).limit(20);
-    res.json({ customer, invoices });
+    res.json({ customer: withOpening(customer), invoices });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 router.post('/', async (req, res) => {
   try {
-    const data = { ...req.body }; delete data.balance;   // the balance moves only through invoices and payments
-    const customer = new Customer(data);
+    // The balance moves only through invoices, payments and the opening balance below
+    const ob = parseOpening(req.body.openingBalance);
+    const obDate = parseDate(req.body.openingBalanceDate, new Date());
+    const customer = new Customer(plainFields(req.body));
     await customer.save();
-    res.status(201).json(customer);
-  } catch (err) { res.status(400).json({ error: err.message }); }
+    res.status(201).json(withOpening(ob ? await setOpening(customer, ob, obDate) : customer));
+  } catch (err) { send(res, err, 400); }
 });
 
 router.put('/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const existing = await Customer.findById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Not found' });
+    // Check the opening balance before saving anything, so a refused change saves nothing
+    const hasOpening = req.body.openingBalance !== undefined;
+    if (hasOpening) {
+      checkOpening(existing, parseOpening(req.body.openingBalance));
+      parseDate(req.body.openingBalanceDate);
+    }
     // The form sends back the balance it was opened with; saving it would undo payments made since
-    const data = { ...req.body }; delete data.balance; delete data._id;
-    const customer = await Customer.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
-    if (!customer) return res.status(404).json({ error: 'Not found' });
-    res.json(customer);
-  } catch (err) { res.status(400).json({ error: err.message }); }
+    let customer = await Customer.findByIdAndUpdate(req.params.id, plainFields(req.body), { new: true, runValidators: true });
+    if (hasOpening) customer = await setOpening(customer, req.body.openingBalance, req.body.openingBalanceDate);
+    res.json(withOpening(customer));
+  } catch (err) { send(res, err, 400); }
+});
+
+// Money received on (or paid back for) the opening balance
+router.post('/:id/opening-payments', async (req, res) => {
+  try { res.status(201).json(withOpening(await addPayment(req.params.id, req.body))); }
+  catch (err) { send(res, err, 500); }
+});
+router.delete('/:id/opening-payments/:paymentId', async (req, res) => {
+  try { res.json(withOpening(await deletePayment(req.params.id, req.params.paymentId))); }
+  catch (err) { send(res, err, 500); }
 });
 
 router.delete('/:id', async (req, res) => {

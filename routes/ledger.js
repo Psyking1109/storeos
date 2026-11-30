@@ -188,6 +188,15 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     if (collected.length)
       credit({ type: 'collection', label: `Cash Collected on Earlier Invoices (${collected.length})`, credit: collected.reduce((s, r) => s + r.debit, 0), items: collected.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit })) });
 
+    // Cash received on / paid back for customers' opening balances (utils/customerOpening.js)
+    const custCash = await Ledger.find({ sourceType: 'customer', narration: 'opening-payment', date: df, accountType: 'cash', account: { $in: cashNames } }).lean();
+    const custIn = custCash.filter(r => r.debit > 0), custOut = custCash.filter(r => r.credit > 0);
+    const custItem = (r, amount) => ({ ref: r.reference || '—', name: r.description, amount });
+    if (custIn.length)
+      credit({ type: 'collection', label: `Cash Received on Customer Opening Balances (${custIn.length})`, credit: custIn.reduce((s, r) => s + r.debit, 0), items: custIn.map(r => custItem(r, r.debit)) });
+    if (custOut.length)
+      debit({ type: 'expense', label: `Opening Credit Paid Back to Customers (${custOut.length})`, debit: custOut.reduce((s, r) => s + r.credit, 0), count: custOut.length, items: custOut.map(r => ({ ...custItem(r, r.credit), description: r.description })) });
+
     // Cash transfers IN today
     for (const t of transfersToday) {
       if (t.toType === 'cash')
