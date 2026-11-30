@@ -18,7 +18,8 @@ const BankAccount = require('../models/BankAccount');
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 function fail(msg) { const e = new Error(msg); e.status = 400; throw e; }
 
-const paidTotal = c => r2((c.openingPayments || []).reduce((s, p) => s + (p.amount || 0), 0));
+// (a payment by a cheque that bounced no longer counts)
+const paidTotal = c => r2((c.openingPayments || []).filter(p => !p.bounced).reduce((s, p) => s + (p.amount || 0), 0));
 // What is still open of the opening balance, with its sign (+ they owe us, − we owe them)
 function openingDue(c) {
   const ob = r2(c.openingBalance), paid = paidTotal(c);

@@ -13,7 +13,8 @@ const customerSchema = new mongoose.Schema({
   openingPayments: [{
     date:        { type: Date, required: true },
     amount:      { type: Number, required: true },   // always positive; it moves the opening balance toward zero
-    paymentMode: { type: String, enum: ['cash', 'bank', 'advance'], required: true },   // advance = paid from their advance credit
+    paymentMode: { type: String, enum: ['cash', 'bank', 'advance', 'cheque'], required: true },   // advance = paid from their advance credit
+    bounced:     { type: Boolean, default: false },   // paid by a cheque that bounced / came back: no longer counts as paid
     cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
     bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
     accountName: { type: String, default: '' },

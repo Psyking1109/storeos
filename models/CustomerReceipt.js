@@ -16,7 +16,7 @@ const allocationSchema = new mongoose.Schema({
 }, { _id: false });
 
 const moneySchema = {
-  paymentMode: { type: String, enum: ['cash', 'bank', 'advance'] },
+  paymentMode: { type: String, enum: ['cash', 'bank', 'advance', 'cheque'] },
   cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
   bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
   accountName: { type: String, default: '' },
@@ -38,6 +38,10 @@ const customerReceiptSchema = new mongoose.Schema({
   held:         { type: Number, default: 0 },   // payment only: held to pay charges for them
   heldFor:      { type: String, default: '' },  // what it is for (payment), or what was paid (payout)
   paidTo:       { type: String, default: '' },  // payout only: who was paid (driver, labourers…)
+  // Paid by cheque: the cheque (Cheques page). If it bounces / comes back, the bills it paid are unpaid again
+  cheque:       { type: mongoose.Schema.Types.ObjectId, ref: 'Cheque' },
+  chequeNo:     { type: String, default: '' },
+  bounced:      { type: Boolean, default: false },
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });

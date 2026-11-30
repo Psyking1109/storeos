@@ -10,7 +10,7 @@ const Expense      = require('../models/Expense');
 const CashEntry    = require('../models/CashEntry');
 const Invoice      = require('../models/Invoice');
 const Purchase     = require('../models/Purchase');
-const { deleteJournal, updateJournal } = require('../utils/journal');
+const { deleteJournal, updateJournal, postJournal } = require('../utils/journal');
 
 // Opening balance in the books: Dr the till / Cr Opening Balance Equity (same as bank accounts)
 async function postCashOpening(acc) {
@@ -64,6 +64,25 @@ router.put('/:id', requireAuth, manage, async (req, res) => {
     }
     res.json(acc);
   } catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// POST money in / out of a till for any other reason: an expense paid, income or money from elsewhere.
+// body: { direction: 'in' | 'out', amount, date, ledgerAccount (Chart of Accounts id), description, reference }
+// Posted as a journal (utils/journal.js): the till balance, the books, the till's statement and the Daily
+// Report all follow, and it can be edited / deleted from the till's statement like any journal.
+router.post('/:id/entry', requireAuth, manage, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const acc = await CashAccount.findById(req.params.id);
+    if (!acc) return res.status(404).json({ error: 'Cash account not found' });
+    const { direction, amount, date, ledgerAccount, description, reference } = req.body;
+    if (!['in', 'out'].includes(direction)) return res.status(400).json({ error: 'Choose money in or money out' });
+    if (!ledgerAccount) return res.status(400).json({ error: direction === 'in' ? 'Choose what the money is from' : 'Choose what the money was for' });
+    const till = { cashAccount: acc._id }, other = { ledgerAccount };
+    const rows = await postJournal({ amount, date, reference, description: String(description || '').trim(),
+      debit: direction === 'in' ? till : other, credit: direction === 'in' ? other : till });
+    res.status(201).json({ rows });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 // DELETE (soft)

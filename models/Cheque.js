@@ -22,6 +22,8 @@ const chequeSchema = new mongoose.Schema({
   postedBy:    { type: String, default: '' },
   // The other side of the opening entry: AR (received) / AP (issued) by default, or a chosen ledger account
   contraAccount: { type: String, default: '' },
+  // Opening balance: a cheque in hand / written before StoreOS (other side Opening Balance Equity)
+  opening:       { type: Boolean, default: false },
   contraType:    { type: String, default: '' },
   // endorsed = a received cheque passed on to pay someone else; it never reaches our bank
   status:      { type: String, enum: ['pending','deposited','cleared','bounced','cancelled','returned','endorsed'], default: 'pending' },

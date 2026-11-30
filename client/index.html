@@ -637,7 +637,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div style="font-weight:700;color:var(--txt);font-size:15px;margin-bottom:4px">{{a.name}}</div>
         <div class="sv" :class="a.currentBalance>=0?'cg':'cr'">{{f(a.currentBalance)}}</div>
         <div class="ss" v-if="a.description">{{a.description}}</div>
-        <div style="margin-top:8px;display:flex;gap:6px" @click.stop>
+        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap" @click.stop>
+          <button class="btn btn-g btn-sm" @click="openCashEntry(a,'in')" title="Money in for another reason (income, money from elsewhere)">+ In</button>
+          <button class="btn btn-d btn-sm" @click="openCashEntry(a,'out')" title="Money out for another reason (an expense, a payment)">− Out</button>
           <button class="btn btn-o btn-sm" @click="viewCashLedger(a)">Statement</button>
           <button class="btn btn-o btn-sm" @click="openCA(a)">Edit</button>
         </div>
@@ -785,7 +787,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.holds)}}</div><div style="font-size:10px;color:var(--tx3)">Total holds</div></div>
             <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.unclearedCheques)}}</div><div style="font-size:10px;color:var(--tx3)">Total unrealized cheques</div></div>
           </div>
-          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
+          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" @click="openBankInOut(a,'deposit')" title="Money in (a deposit from cash, income…)">+ In</button><button class="btn btn-d btn-sm" @click="openBankInOut(a,'withdrawal')" title="Money out (an expense, charges, cash drawn…)">− Out</button><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
         </div>
         <div v-if="!baccs.length" class="sc b" style="cursor:pointer" @click="openBAcc()"><div style="font-size:28px;margin-bottom:8px">🏦</div><div style="color:var(--tx2)">Add first bank account</div></div>
       </div>
@@ -2308,12 +2310,19 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             </div>
             <div class="fr">
               <div class="fl"><label>Paid by</label>
-                <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'bank')">🏦 Bank / Transfer</button><button v-if="n(pmItems.advance)&&pmRows.length" type="button" class="btn btn-sm" :class="pmF.paymentMode==='advance'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'advance')">⭐ Advance credit</button></div></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'bank')">🏦 Bank / Transfer</button><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='cheque'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'cheque')">🧾 Cheque</button><button v-if="n(pmItems.advance)>0&&pmRows.length" type="button" class="btn btn-sm" :class="pmF.paymentMode==='advance'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'advance')">⭐ Advance credit</button></div></div>
               <div class="fl" v-if="pmF.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmF.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
               <div class="fl" v-else-if="pmF.paymentMode==='bank'"><label>Bank Account</label><select v-model="pmF.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+              <div class="fl" v-else-if="pmF.paymentMode==='cheque'"><label>Cheque No. *</label><input v-model="pmF.chequeNo" class="fc" placeholder="e.g. 004512"/></div>
               <div class="fl" v-else><label>&nbsp;</label><div style="font-size:12px;color:var(--tx3);padding-top:6px">No money changes hands — the bills are paid from their advance.</div></div>
             </div>
           </div>
+          <div v-if="pmF.paymentMode==='cheque'" class="fr" style="margin-top:10px">
+            <div class="fl"><label>Cheque date <span style="font-size:10px;color:var(--tx3)">(post-dated? the date on it)</span></label><input v-model="pmF.chequeDate" type="date" class="fc"/></div>
+            <div class="fl"><label>Bank</label><input v-model="pmF.chequeBank" class="fc" placeholder="e.g. BOC"/></div>
+            <div class="fl"><label>Drawer <span style="font-size:10px;color:var(--tx3)">if not the customer</span></label><input v-model="pmF.chequeDrawer" class="fc"/></div>
+          </div>
+          <div v-if="pmF.paymentMode==='cheque'" style="font-size:11px;color:var(--tx3);margin-top:4px">The cheque goes to the Cheques page as in hand. Deposit it there; if it bounces or comes back, the bills it paid go back to unpaid.</div>
           <template v-if="pmRows.length">
           <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;gap:8px;flex-wrap:wrap">
             <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Bills it pays <span style="text-transform:none;letter-spacing:0">— oldest first{{pmAuto?' (filled in for you)':''}}</span></div>
@@ -2342,7 +2351,8 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           </div>
           <div v-if="pmF.paymentMode!=='advance'&&pmChange>0.004" class="fg" style="margin-top:10px;border:1px dashed var(--acc);border-radius:var(--r);padding:10px">
             <div class="fl"><label>The extra {{f(pmChange)}} is</label>
-              <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.leftover==='advance'?'btn-p':'btn-o'" @click="pmF.leftover='advance'">⭐ Kept as advance (credit)</button><button type="button" class="btn btn-sm" :class="pmF.leftover==='held'?'btn-p':'btn-o'" @click="pmF.leftover='held'">📦 Held for other charges</button><button type="button" class="btn btn-sm" :class="pmF.leftover==='change'?'btn-p':'btn-o'" @click="pmF.leftover='change'">↩ Given back as change</button></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" :class="pmF.leftover==='advance'?'btn-p':'btn-o'" @click="pmF.leftover='advance'">⭐ Kept as advance (credit)</button><template v-if="pmF.paymentMode!=='cheque'"><button type="button" class="btn btn-sm" :class="pmF.leftover==='held'?'btn-p':'btn-o'" @click="pmF.leftover='held'">📦 Held for other charges</button><button type="button" class="btn btn-sm" :class="pmF.leftover==='change'?'btn-p':'btn-o'" @click="pmF.leftover='change'">↩ Given back as change</button></template></div>
+              <div v-if="pmF.paymentMode==='cheque'" style="font-size:11px;color:var(--tx3);margin-top:4px">With a cheque the extra can only be kept as advance — take money for other charges or change in cash on its own receipt.</div>
               <div style="font-size:11px;color:var(--tx3);margin-top:4px">{{pmF.leftover==='advance'?'It stays with you as their credit — use it on their next bills (Paid by → Advance credit) or refund it later.':pmF.leftover==='held'?'Not for their bills: their money you keep to pay something for them (transport, labour…). Pay it out from the Held tab when you spend it.':'You hand it back now.'}}</div></div>
             <div v-if="pmF.leftover==='held'" class="fl"><label>What is it for? *</label><input v-model="pmF.heldFor" class="fc" placeholder="e.g. transport, labour, unloading"/></div>
             <div v-if="pmF.leftover==='change'" class="fr">
@@ -2424,9 +2434,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div v-if="!pmHist.receipts.length&&!pmHist.openingPayments.length" class="emp" style="padding:20px"><div class="eic">🧾</div><div>No payments recorded here yet.</div></div>
         <div v-for="rc in pmHist.receipts" :key="rc._id" style="border:1px solid var(--brd2);border-radius:var(--r);padding:10px;margin-bottom:8px">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-            <div><b>{{rc.receiptNo}}</b> <span class="badge" :class="rc.kind==='payment'?'bpaid':'bpend'">{{rc.kind==='payment'?'Received':rc.kind==='payout'?'Paid out':'Refunded'}}</span>
+            <div><b>{{rc.receiptNo}}</b> <span class="badge" :class="rc.kind==='payment'?'bpaid':'bpend'">{{rc.kind==='payment'?'Received':rc.kind==='payout'?'Paid out':'Refunded'}}</span> <span v-if="rc.bounced" class="badge bover">Cheque bounced / returned</span>
               <div style="font-size:11px;color:var(--tx3)">{{String(rc.date||'').slice(0,10)}} · {{rc.accountName}}<span v-if="rc.reference"> · {{rc.reference}}</span></div></div>
-            <div style="text-align:right"><div class="mn" style="font-weight:700">{{f(rc.amount)}}</div><button class="btn btn-d btn-sm" style="margin-top:4px" @click="undoPmReceipt(rc)" :disabled="saving">Undo</button></div>
+            <div style="text-align:right"><div class="mn" style="font-weight:700">{{f(rc.amount)}}</div><button v-if="!rc.bounced" class="btn btn-d btn-sm" style="margin-top:4px" @click="undoPmReceipt(rc)" :disabled="saving">Undo</button></div>
           </div>
           <div style="font-size:12px;margin-top:6px;color:var(--tx2)">
             <template v-if="rc.kind==='payout'"><span style="color:var(--blu)">{{rc.heldFor}}{{rc.paidTo?' — paid to '+rc.paidTo:''}} (from held money)</span></template>
@@ -2867,6 +2877,32 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
   </div>
 </div>
 
+<!-- CASH ACCOUNT: MONEY IN / OUT FOR OTHER REASONS -->
+<div class="mo" v-if="mCashEntry&&eCashEnt.acc" @click.self="mCashEntry=false">
+  <div class="md md-sm"><div class="mh"><h3>{{eCashEnt.direction==='in'?'Money In':'Money Out'}} — {{eCashEnt.acc.name}}</h3><button class="xbtn" @click="mCashEntry=false">×</button></div>
+    <div class="mb"><div class="fg">
+      <div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" :class="eCashEnt.direction==='in'?'btn-g':'btn-o'" @click="eCashEnt.direction='in';eCashEnt.ledgerAccount=''">+ Money in</button><button type="button" class="btn btn-sm" :class="eCashEnt.direction==='out'?'btn-d':'btn-o'" @click="eCashEnt.direction='out';eCashEnt.ledgerAccount=''">− Money out</button></div>
+      <div class="fr">
+        <div class="fl"><label>Amount *</label><input v-model="eCashEnt.amount" type="number" step="0.01" min="0" class="fc" style="font-size:16px;font-weight:700"/></div>
+        <div class="fl"><label>Date</label><input v-model="eCashEnt.date" type="date" class="fc"/></div>
+      </div>
+      <div class="fl"><label>{{eCashEnt.direction==='in'?'Where is it from?':'What was it for?'}} *</label>
+        <select v-model="eCashEnt.ledgerAccount" class="fc">
+          <option value="">— Choose an account —</option>
+          <optgroup v-for="g in (eCashEnt.direction==='in'?['income','liability','equity','asset']:['expense','asset','liability','equity'])" :key="g" :label="{income:'Income',expense:'Expenses',asset:'Assets',liability:'Liabilities / loans',equity:'Owner / capital'}[g]">
+            <option v-for="a in ledgerAccs.filter(x=>x.type===g&&x.active!==false)" :key="a._id" :value="a._id">{{a.name}}</option>
+          </optgroup>
+        </select>
+        <div style="font-size:10px;color:var(--tx3);margin-top:3px">Accounts come from the Chart of Accounts — add one there if it isn't listed.</div></div>
+      <div class="fl"><label>Description *</label><input v-model="eCashEnt.description" class="fc" :placeholder="eCashEnt.direction==='in'?'e.g. Scrap sale, owner put money in':'e.g. Tea for staff, electricity bill'"/></div>
+      <div class="fl"><label>Reference</label><input v-model="eCashEnt.reference" class="fc" placeholder="Receipt / voucher no."/></div>
+      <div style="font-size:11px;color:var(--tx3)">It shows on the till's statement (edit or delete it there), the Daily Report and the account in the books.</div>
+    </div>
+    <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div></div>
+    <div class="mf"><button class="btn btn-o" @click="mCashEntry=false">Cancel</button><button class="btn" :class="eCashEnt.direction==='in'?'btn-g':'btn-d'" @click="saveCashEntry2" :disabled="saving">{{eCashEnt.direction==='in'?'Add money in':'Add money out'}} {{n(eCashEnt.amount)?f(eCashEnt.amount):''}}</button></div>
+  </div>
+</div>
+
 <!-- BANK ACCOUNT MODAL -->
 <div class="mo" v-if="mBAcc" @click.self="mBAcc=false">
   <div class="md md-sm"><div class="mh"><h3>{{eBAcc._id?'Edit Bank Account':'New Bank Account'}}</h3><button class="xbtn" @click="mBAcc=false">×</button></div>
@@ -2995,6 +3031,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <div class="fl" v-if="!eChq._id"><label>{{eChq.direction==='received'?'Payment for':'Paying for'}}</label>
             <select v-model="eChq.contraAccount" class="fc">
               <option value="">{{eChq.direction==='received'?'Customer account (Accounts Receivable)':'Supplier account (Accounts Payable)'}}</option>
+              <option value="__opening">Opening balance — a cheque {{eChq.direction==='received'?'in hand':'written'}} before StoreOS</option>
               <option v-for="a in ledgerAccs.filter(a=>a.active!==false&&(eChq.direction==='received'?['income','liability','equity'].includes(a.type):['expense','asset','liability'].includes(a.type)))" :key="a._id" :value="a.name">{{a.name}} ({{a.type}})</option>
             </select>
           </div>

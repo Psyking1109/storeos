@@ -1395,11 +1395,14 @@ const pmF=ref({});const pmRf=ref({});const pmHo=ref({});const pmAuto=ref(true);c
 const r2=x=>Math.round(n(x)*100)/100;
 // One cash account / bank account → picked for you
 function pmDefaultAcc(mode){const l=mode==='bank'?baccs.value:cas.value;return l.length===1?l[0]._id:'';}
-function pmMoney(m){return{paymentMode:m.paymentMode,cashAccount:m.paymentMode==='cash'?m.cashAccount:undefined,bankAccount:m.paymentMode==='bank'?m.bankAccount:undefined};}
+function pmMoney(m){return{paymentMode:m.paymentMode,cashAccount:m.paymentMode==='cash'?m.cashAccount:undefined,bankAccount:m.paymentMode==='bank'?m.bankAccount:undefined,
+  ...(m.paymentMode==='cheque'?{chequeNo:m.chequeNo,chequeDate:m.chequeDate||undefined,chequeBank:m.chequeBank,chequeDrawer:m.chequeDrawer}:{})};}
 function pmSetMode(obj,mode){
   const was=obj.paymentMode;obj.paymentMode=mode;
   if(mode==='cash'&&!obj.cashAccount)obj.cashAccount=pmDefaultAcc('cash');if(mode==='bank'&&!obj.bankAccount)obj.bankAccount=pmDefaultAcc('bank');
   // Paying from advance: use as much of it as the bills take, filled oldest first
+  // a cheque can't give change or be held for charges: the extra stays as advance
+  if(obj===pmF.value&&mode==='cheque')obj.leftover='advance';
   if(obj===pmF.value&&mode==='advance'){obj.amount=r2(Math.min(n(pmItems.value.advance),pmTotalOwed.value));pmAmtTyped.value=true;pmAuto.value=true;pmAllocate();}
   else if(obj===pmF.value&&was==='advance'){obj.amount='';pmAmtTyped.value=false;pmClear();pmAuto.value=true;}}
 async function openPayment(c,tab){
@@ -1456,7 +1459,7 @@ const pmApplied=computed(()=>r2(pmRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r
 const pmTotalOwed=computed(()=>r2(pmRows.value.reduce((s,r)=>s+r.open,0)));
 const pmChange=computed(()=>r2(n(pmF.value.amount)-pmApplied.value));
 const pmRefTotal=computed(()=>r2(pmRefRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r.pay),0)));
-function pmAccErr(m,what){if(m.paymentMode==='cash'&&!m.cashAccount)return 'Select the cash account for '+what;if(m.paymentMode==='bank'&&!m.bankAccount)return 'Select the bank account for '+what;return '';}
+function pmAccErr(m,what){if(m.paymentMode==='cheque'&&!String(m.chequeNo||'').trim())return 'Enter the cheque number';if(m.paymentMode==='cash'&&!m.cashAccount)return 'Select the cash account for '+what;if(m.paymentMode==='bank'&&!m.bankAccount)return 'Select the bank account for '+what;return '';}
 async function savePmReceive(){
   const p=pmF.value;mErr.value='';const adv=p.paymentMode==='advance';
   if(!(n(p.amount)>0)){mErr.value=adv?'Enter how much advance to use':'Enter the amount received';return;}
@@ -1471,9 +1474,9 @@ async function savePmReceive(){
     leftover:extra?p.leftover:undefined,change:extra&&p.leftover==='change'?pmMoney(p.change):undefined,heldFor:extra&&p.leftover==='held'?p.heldFor:undefined};
   saving.value=true;
   try{const rc=await api('POST','/customers/'+pmC.value._id+'/receipts',body);
-    pmF.value={...pmF.value,amount:'',reference:'',note:''};pmAmtTyped.value=false;pmAuto.value=true;
+    pmF.value={...pmF.value,amount:'',reference:'',note:'',chequeNo:'',chequeDate:'',chequeBank:'',chequeDrawer:''};pmAmtTyped.value=false;pmAuto.value=true;
     await loadPm();loadCusts();loadCas();loadBaccs();
-    alert(rc.receiptNo+' saved — '+f(rc.amount)+(rc.paymentMode==='advance'?' paid from advance':' received')+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):'')+(n(rc.advance)?', '+f(rc.advance)+' kept as advance':'')+(n(rc.held)?', '+f(rc.held)+' held for '+rc.heldFor:''));
+    alert(rc.receiptNo+' saved — '+f(rc.amount)+(rc.paymentMode==='advance'?' paid from advance':rc.paymentMode==='cheque'?' received by cheque #'+rc.chequeNo+' (now in hand on the Cheques page)':' received')+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):'')+(n(rc.advance)?', '+f(rc.advance)+' kept as advance':'')+(n(rc.held)?', '+f(rc.held)+' held for '+rc.heldFor:''));
     pmF.value.paymentMode==='advance'&&pmSetMode(pmF.value,'cash');
     if(n(rc.held))pmTab.value='held';
     else if(!pmRows.value.length&&!n(pmItems.value.advance))pmTab.value='history';}
@@ -1600,6 +1603,21 @@ function openBTx(){eBTx.value={type:'deposit',account:'',toAccount:'',counter:''
 async function saveBTx(){const t=eBTx.value;if(!t.account||!(+t.amount>0)){mErr.value='Bank account and amount required';return;}if(t.type==='transfer'&&!t.toAccount){mErr.value='Select the account to transfer to';return;}if(t.type!=='transfer'&&!t.counter){mErr.value=t.type==='deposit'?'Choose where the money came from':'Choose where the money went';return;}if(!t.description){mErr.value='Description required';return;}
   const body={...t};delete body.counter;if(t.type!=='transfer'){const[kind,val]=t.counter.split(':');if(kind==='cash')body.cashAccount=val;else body.contraAccount=t.counter.slice(7);}
   saving.value=true;mErr.value='';try{await api('POST','/banking/transactions',body);loadCas();mBTx.value=false;loadBaccs();loadBTxs();}catch(e){mErr.value=e.message;}saving.value=false;}
+// Bank card: money in / out for other reasons — the bank transaction form, set up for this account
+function openBankInOut(a,type){openBTx();eBTx.value.account=a._id;eBTx.value.type=type;}
+// Cash account: money in / out for other reasons (an expense paid, income…) against a Chart of Accounts account
+const mCashEntry=ref(false);const eCashEnt=ref({});
+function openCashEntry(a,direction){eCashEnt.value={acc:a,direction,amount:'',date:today,ledgerAccount:'',description:'',reference:''};mErr.value='';loadLedgerAccs();mCashEntry.value=true;}
+async function saveCashEntry2(){
+  const e=eCashEnt.value;mErr.value='';
+  if(!(n(e.amount)>0)){mErr.value='Enter the amount';return;}
+  if(!e.ledgerAccount){mErr.value=e.direction==='in'?'Choose what the money is from':'Choose what the money was for';return;}
+  if(!String(e.description||'').trim()){mErr.value='Enter a description';return;}
+  saving.value=true;
+  try{await api('POST','/cash-accounts/'+e.acc._id+'/entry',{direction:e.direction,amount:Math.round(n(e.amount)*100)/100,date:e.date,ledgerAccount:e.ledgerAccount,description:e.description,reference:e.reference});
+    mCashEntry.value=false;loadCas();if(cashLedgerAcc.value&&cashLedgerAcc.value._id===e.acc._id)loadCashLedger();}
+  catch(er){mErr.value=er.message;}
+  saving.value=false;}
 async function delBTx(id){if(!confirm('Delete? Balance will be reversed.'))return;try{await api('DELETE','/banking/transactions/'+id);loadBaccs();loadBTxs();}catch(e){alert(e.message);}}
 async function viewStmt(a){stmtAcc.value=a;stmtRows.value=[];stmtInfo.value={};mStmt.value=true;await loadStmt();}
 function openChq(c){eChq.value=c?{...c,date:c.date?new Date(c.date).toISOString().slice(0,10):today,dueDate:c.dueDate?new Date(c.dueDate).toISOString().slice(0,10):''}:{chequeNo:'',direction:'received',amount:0,party:'',partyId:'',drawer:'',bank:'',branch:'',date:today,dueDate:'',reference:'',contraAccount:''};mErr.value='';loadCusts();loadSupps();if(!ledgerAccs.value.length)loadLedgerAccs();mChq.value=true;}
@@ -1610,7 +1628,10 @@ function openEndorse(c){eEnd.value={cheque:c,toType:'supplier',supplierId:'',pur
 async function loadEndPOs(){eEnd.value.purchaseId='';endPOs.value=[];if(!eEnd.value.supplierId)return;try{endPOs.value=(await api('GET','/purchases?supplier='+eEnd.value.supplierId)).filter(p=>p.balance>0.009);}catch(e){}}
 async function saveEndorse(){const e=eEnd.value;saving.value=true;mErr.value='';try{await api('POST','/cheques/'+e.cheque._id+'/endorse',{toType:e.toType,supplierId:e.supplierId||undefined,purchaseId:e.purchaseId||undefined,expenseAccount:e.expenseAccount||undefined,payee:e.payee,date:e.date,note:e.note});mChqEnd.value=false;loadChqs();}catch(x){mErr.value=x.message;}saving.value=false;}
 async function reverseEndorse(c,mode){const msg=mode==='undo'?'Undo the endorsement of cheque #'+c.chequeNo+'? It goes back to "in hand".':'Mark endorsed cheque #'+c.chequeNo+' as bounced? '+(c.endorsement?.payee||'The payee')+' will be owed again and '+c.party+' will owe you again.';if(!confirm(msg))return;try{await api('POST','/cheques/'+c._id+'/endorsement/reverse',{mode});loadChqs();}catch(e){alert(e.message);}}
-async function saveChq(){if(!eChq.value.chequeNo||!eChq.value.dueDate){mErr.value='Cheque number and due date required';return;}saving.value=true;mErr.value='';try{if(eChq.value._id)await api('PUT','/cheques/'+eChq.value._id,eChq.value);else await api('POST','/cheques',eChq.value);mChq.value=false;loadChqs();}catch(e){mErr.value=e.message;}saving.value=false;}
+async function saveChq(){if(!eChq.value.chequeNo||!eChq.value.dueDate){mErr.value='Cheque number and due date required';return;}
+  // "Opening balance" in What is it for: a cheque from before StoreOS (other side Opening Balance Equity)
+  if(!eChq.value._id&&eChq.value.contraAccount==='__opening'){eChq.value={...eChq.value,opening:true,contraAccount:''};}
+  saving.value=true;mErr.value='';try{if(eChq.value._id)await api('PUT','/cheques/'+eChq.value._id,eChq.value);else await api('POST','/cheques',eChq.value);mChq.value=false;loadChqs();}catch(e){mErr.value=e.message;}saving.value=false;}
 function qChqSts(chq,sts,ev){if(!sts)return;ev.target.value='';if(sts==='endorse'){openEndorse(chq);return;}if(sts==='end-undo'||sts==='end-bounced'){reverseEndorse(chq,sts==='end-undo'?'undo':'bounced');return;}if((sts==='bounced'||sts==='cancelled')&&!confirm('Mark cheque #'+chq.chequeNo+' as '+sts+'? This posts a reversing entry.'))return;if(sts==='deposited'||sts==='cleared'){chqStsData.value={cheque:chq,status:sts,accountId:chq.account||'',depositedDate:today,clearedDate:today};mChqSts.value=true;}else{api('PATCH','/cheques/'+chq._id+'/status',{status:sts}).then(()=>loadChqs()).catch(e=>alert(e.message));}}
 async function saveChqSts(){saving.value=true;const{cheque,status,accountId,depositedDate,clearedDate}=chqStsData.value;try{await api('PATCH','/cheques/'+cheque._id+'/status',{status,accountId,depositedDate,clearedDate});mChqSts.value=false;loadChqs();loadBaccs();}catch(e){alert(e.message);}saving.value=false;}
 async function delChq(id){if(!confirm('Delete cheque?'))return;try{await api('DELETE','/cheques/'+id);loadChqs();}catch(e){alert(e.message);}}
@@ -2201,7 +2222,7 @@ previewInvNo,onInvTypeChange,toggleTaxInvoice,setInvDelivery,invF,invSearchInput
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
-openBAcc,saveBAcc,delBAcc,bAccPreview,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
+openBAcc,saveBAcc,delBAcc,openBankInOut,mCashEntry,eCashEnt,openCashEntry,saveCashEntry2,bAccPreview,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,

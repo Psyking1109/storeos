@@ -9,6 +9,7 @@ const Supplier = require('../models/Supplier');
 const Invoice = require('../models/Invoice');
 const Purchase = require('../models/Purchase');
 const LedgerAccount = require('../models/LedgerAccount');
+const { chequeReturned } = require('../utils/customerReceipts');
 
 // ── Cheque lifecycle and the books ─────────────────────────────────────────
 // Received:  in hand   Dr Cheques Receivable / Cr AR (or chosen account)
@@ -38,6 +39,21 @@ async function contraOf(chq) {
   return chq.direction === 'received'
     ? { account: 'Accounts Receivable', accountType: 'receivable' }
     : { account: 'Accounts Payable', accountType: 'payable' };
+}
+
+// Where the money goes back to when a cheque bounces / comes back. An opening-balance cheque from a
+// customer / to a supplier: they owe (are owed) it again. Anything else: the other side of its opening entry.
+async function returnContra(chq) {
+  if (chq.opening && chq.partyId)
+    return chq.direction === 'received' ? { account: 'Accounts Receivable', accountType: 'receivable' } : { account: 'Accounts Payable', accountType: 'payable' };
+  return contraOf(chq);
+}
+// The customer owes this cheque's money again: their balance, the invoice it paid, and (a customer
+// payment receipt's cheque) the bills / opening balance / advance it paid
+async function owesAgain(chq) {
+  await adjustParty(chq, chq.amount);
+  await adjustInvoice(chq, -chq.amount);
+  if (chq.postedBy === 'receipt') await chequeReturned(chq);
 }
 
 // Money owed by/to the party changes when a cheque is honoured or not
@@ -121,10 +137,16 @@ router.post('/', async (req, res) => {
     if (!(data.amount > 0)) return res.status(400).json({ error: 'Amount must be greater than 0' });
 
     // Other side of the opening entry
-    if (data.contraAccount) {
+    if (data.opening === true || data.opening === 'true') {
+      // A cheque from before StoreOS: it doesn't settle anything now
+      data.opening = true;
+      data.contraAccount = 'Opening Balance Equity'; data.contraType = 'equity';
+    } else if (data.contraAccount) {
+      data.opening = false;
       const la = await LedgerAccount.findOne({ name: data.contraAccount });
       data.contraType = la ? la.type : (data.direction === 'received' ? 'income' : 'expense');
     } else {
+      data.opening = false;
       data.contraAccount = data.direction === 'received' ? 'Accounts Receivable' : 'Accounts Payable';
       data.contraType = data.direction === 'received' ? 'receivable' : 'payable';
     }
@@ -132,9 +154,9 @@ router.post('/', async (req, res) => {
     log(cheque, 'created', data.direction === 'received' ? 'In hand' : 'Written');
     await cheque.save();
 
-    const desc = data.direction === 'received'
+    const desc = (data.direction === 'received'
       ? `Cheque rcvd #${cheque.chequeNo} from ${cheque.party}${cheque.thirdParty ? ` (drawn by ${cheque.drawer})` : ''}`
-      : `Cheque issued #${cheque.chequeNo} to ${cheque.party}`;
+      : `Cheque issued #${cheque.chequeNo} to ${cheque.party}`) + (cheque.opening ? ' — opening balance' : '');
     if (cheque.direction === 'received') {
       await rows(cheque, cheque.date, desc, [
         { account: RECV, accountType: 'cheque', debit: cheque.amount, credit: 0 },
@@ -164,7 +186,7 @@ router.patch('/:id/status', async (req, res) => {
     if (!chq) return res.status(404).json({ error: 'Not found' });
     const prev = chq.status;
     const when = (d) => d ? new Date(d) : new Date();
-    const contra = await contraOf(chq);
+    const contra = await returnContra(chq);
     const settlesParty = ['receivable', 'payable'].includes(contra.accountType);
     const bad = () => res.status(400).json({ error: `Can't change a ${prev} ${chq.direction} cheque to ${status}` });
 
@@ -189,14 +211,14 @@ router.patch('/:id/status', async (req, res) => {
           { account: contra.account, accountType: contra.accountType, debit: chq.amount, credit: 0 },
           { account: bankName, accountType: 'bank', debit: 0, credit: chq.amount },
         ]);
-        if (settlesParty) { await adjustParty(chq, chq.amount); await adjustInvoice(chq, -chq.amount); }
+        if (settlesParty) await owesAgain(chq);
       } else if (status === 'cancelled' || status === 'returned') {
         if (prev !== 'pending') return bad();
         await rows(chq, new Date(), `Cheque ${status} #${chq.chequeNo}`, [
           { account: contra.account, accountType: contra.accountType, debit: chq.amount, credit: 0 },
           { account: RECV, accountType: 'cheque', debit: 0, credit: chq.amount },
         ]);
-        if (settlesParty) { await adjustParty(chq, chq.amount); await adjustInvoice(chq, -chq.amount); }
+        if (settlesParty) await owesAgain(chq);
       } else return bad();
     } else {
       if (status === 'cleared') {
@@ -307,7 +329,7 @@ router.post('/:id/endorsement/reverse', async (req, res) => {
       chq.status = 'pending';
       log(chq, 'endorsement undone', note);
     } else if (mode === 'bounced') {
-      const contra = await contraOf(chq);
+      const contra = await returnContra(chq);
       const date = req.body.date ? new Date(req.body.date) : new Date();
       const base = { date, description: `Endorsed cheque #${chq.chequeNo} dishonoured (${end.payee || ''})`, reference: chq.chequeNo,
         sourceType: 'cheque', sourceId: chq._id, narration: 'endorse-bounce' };
@@ -317,7 +339,7 @@ router.post('/:id/endorsement/reverse', async (req, res) => {
         { ...base, account: 'Accounts Payable', accountType: 'payable', debit: 0, credit: chq.amount },
       ]);
       if (end.supplier) await Supplier.findByIdAndUpdate(end.supplier, { $inc: { balance: chq.amount } });
-      if (['receivable', 'payable'].includes(contra.accountType)) { await adjustParty(chq, chq.amount); await adjustInvoice(chq, -chq.amount); }
+      if (['receivable', 'payable'].includes(contra.accountType)) await owesAgain(chq);
       chq.status = 'bounced';
       log(chq, 'endorsed cheque bounced', note);
     } else return res.status(400).json({ error: "mode must be 'undo' or 'bounced'" });
