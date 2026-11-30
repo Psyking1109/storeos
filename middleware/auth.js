@@ -10,28 +10,28 @@ const ROLE_PRESETS = {
     inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,
     ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,
     taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:true,locations:true,
-    taxRates:true,userManagement:true,companySettings:true,canDeleteRecords:true,canEditPastEntries:true
+    taxRates:true,userManagement:true,companySettings:true,canDeleteRecords:true,canEditPastEntries:true,editOpeningBalances:true
   },
   manager: {
     dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,
     inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,
     ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,
     taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:true,locations:true,
-    taxRates:true,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false
+    taxRates:true,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false
   },
   cashier: {
     dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:false,suppliers:false,
     inventory:true,categories:true,cashAccounts:true,expenses:true,banking:false,cheques:false,
     ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,
     taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,
-    taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false
+    taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false
   },
   viewer: {
     dashboard:true,invoices:false,proformas:false,undelivered:false,customers:false,purchases:false,suppliers:false,
     inventory:true,categories:true,cashAccounts:false,expenses:false,banking:false,cheques:false,
     ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,
     taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,
-    taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false
+    taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false
   }
 };
 
@@ -76,7 +76,7 @@ function requireRole(...roles) {
 // or their role's preset if none were ever set. The screen uses the same object (GET /auth/me).
 // Switches added later start out the same as the switch that used to cover them, so users saved
 // before then keep exactly the access they had (Company used to be admin only).
-const INHERIT = { proformas: 'invoices', undelivered: 'invoices', categories: 'inventory', taxAccounts: 'taxReport' };
+const INHERIT = { proformas: 'invoices', undelivered: 'invoices', categories: 'inventory', taxAccounts: 'taxReport', editOpeningBalances: 'canEditPastEntries' };
 function effectivePermissions(user) {
   if (!user) return {};
   if (user.role === 'admin') return { ...ROLE_PRESETS.admin };
@@ -106,4 +106,11 @@ function permissionForChanges(...keys) {
   return (req, res, next) => (req.method === 'GET' ? next() : guard(req, res, next));
 }
 
-module.exports = { requireAuth, requireRole, requirePermission, permissionForChanges, effectivePermissions, JWT_SECRET, ROLE_PRESETS };
+// For checks inside a route (e.g. only when an opening balance actually changes)
+const hasPermission = (req, key) => effectivePermissions(req.user)[key] === true;
+const NO_ACCESS = { canDeleteRecords: 'You don\'t have permission to delete records. Ask an admin to turn on "Can Delete Records" in Users.',
+  canEditPastEntries: 'You don\'t have permission to edit past entries. Ask an admin to turn on "Can Edit Past Entries" in Users.',
+  editOpeningBalances: 'You don\'t have permission to change opening balances. Ask an admin to turn on "Can Edit Opening Balances" in Users.' };
+const noAccess = key => NO_ACCESS[key] || 'You don\'t have access to this.';
+
+module.exports = { hasPermission, noAccess, requireAuth, requireRole, requirePermission, permissionForChanges, effectivePermissions, JWT_SECRET, ROLE_PRESETS };

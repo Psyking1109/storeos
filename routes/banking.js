@@ -1,5 +1,5 @@
 const router = require('express').Router();
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, hasPermission, noAccess } = require('../middleware/auth');
 const mongoose = require('mongoose');
 const BankAccount = require('../models/BankAccount');
 const BankTx = require('../models/BankTx');
@@ -124,6 +124,8 @@ router.put('/accounts/:id', async (req, res) => {
     if (body.name !== undefined) body.name = String(body.name).trim();
 
     const oldName = acc.name, oldOpening = r2(acc.openingBalance);
+    if (newOpeningIn !== undefined && Math.abs(newOpeningIn - oldOpening) > 0.004 && !hasPermission(req, 'editOpeningBalances'))
+      return res.status(403).json({ error: noAccess('editOpeningBalances') });
     Object.assign(acc, body);
     if (overdraft !== undefined) acc.overdraftLimit = overdraft;
     if (holds !== undefined) acc.holds = holds;
@@ -190,6 +192,7 @@ router.post('/accounts/:id/entry', async (req, res) => {
 // DELETE a money in / out entry from a bank's statement: both sides go and the bank balance is put back
 router.delete('/entries/:entryId', async (req, res) => {
   try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
     if (!mongoose.isValidObjectId(req.params.entryId)) return res.status(400).json({ error: 'Invalid ID' });
     const entry = await Ledger.findById(req.params.entryId);
     if (!entry) return res.status(404).json({ error: 'Entry not found' });

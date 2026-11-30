@@ -2,7 +2,7 @@ const router = require('express').Router();
 const mongoose = require('mongoose');
 const Customer = require('../models/Customer');
 const Invoice = require('../models/Invoice');
-const { requirePermission } = require('../middleware/auth');
+const { requirePermission, hasPermission, noAccess } = require('../middleware/auth');
 const { customerStatement } = require('../utils/statement');
 const escapeRegex = require('../utils/escapeRegex');
 const receipts = require('../utils/customerReceipts');
@@ -62,8 +62,13 @@ router.put('/:id', async (req, res) => {
     // Check the opening balance before saving anything, so a refused change saves nothing
     const hasOpening = req.body.openingBalance !== undefined;
     if (hasOpening) {
-      checkOpening(existing, parseOpening(req.body.openingBalance));
-      parseDate(req.body.openingBalanceDate);
+      const ob = parseOpening(req.body.openingBalance);
+      const d = parseDate(req.body.openingBalanceDate);
+      // Changing it (amount, or the date of one that is set) needs the permission; sending it back unchanged doesn't
+      const sameDate = !d || !existing.openingBalanceDate || +new Date(existing.openingBalanceDate) === +d;
+      const changed = Math.abs(ob - (Number(existing.openingBalance) || 0)) > 0.004 || (ob !== 0 && !sameDate);
+      if (changed && !hasPermission(req, 'editOpeningBalances')) return res.status(403).json({ error: noAccess('editOpeningBalances') });
+      checkOpening(existing, ob);
     }
     // The form sends back the balance it was opened with; saving it would undo payments made since
     let customer = await Customer.findByIdAndUpdate(req.params.id, plainFields(req.body), { new: true, runValidators: true });
@@ -78,7 +83,10 @@ router.post('/:id/opening-payments', async (req, res) => {
   catch (err) { send(res, err, 500); }
 });
 router.delete('/:id/opening-payments/:paymentId', async (req, res) => {
-  try { res.json(withOpening(await deletePayment(req.params.id, req.params.paymentId))); }
+  try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    res.json(withOpening(await deletePayment(req.params.id, req.params.paymentId)));
+  }
   catch (err) { send(res, err, 500); }
 });
 
@@ -106,7 +114,11 @@ router.post('/:id/receipts', async (req, res) => {
   } catch (err) { send(res, err, 500); }
 });
 router.delete('/:id/receipts/:receiptId', async (req, res) => {
-  try { await receipts.deleteReceipt(req.params.id, req.params.receiptId); res.json({ message: 'Undone' }); }
+  try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    await receipts.deleteReceipt(req.params.id, req.params.receiptId);
+    res.json({ message: 'Undone' });
+  }
   catch (err) { send(res, err, 500); }
 });
 

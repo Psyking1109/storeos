@@ -42,7 +42,8 @@ const userSchema = new mongoose.Schema({
     userManagement:     { type: Boolean },
     companySettings:    { type: Boolean },
     canDeleteRecords:   { type: Boolean },
-    canEditPastEntries: { type: Boolean }
+    canEditPastEntries: { type: Boolean },
+    editOpeningBalances:{ type: Boolean }   // change the opening balance of a cash / bank account or customer
   }
 }, { timestamps: true });
 

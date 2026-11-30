@@ -1,5 +1,5 @@
 const router = require('express').Router();
-const { requireAuth, requirePermission } = require('../middleware/auth');
+const { requireAuth, requirePermission, hasPermission, noAccess } = require('../middleware/auth');
 const manage = requirePermission('cashAccounts');
 const mongoose = require('mongoose');
 const CashAccount  = require('../models/CashAccount');
@@ -49,6 +49,13 @@ router.put('/:id', requireAuth, manage, async (req, res) => {
     const body = { ...req.body };
     delete body.currentBalance; delete body._id; // the balance moves only through transactions
     const oldName = acc.name, oldOpening = Number(acc.openingBalance) || 0;
+    if (body.openingBalance !== undefined && body.openingBalance !== '' && body.openingBalance !== null) {
+      const ob = Number(body.openingBalance);
+      if (!Number.isFinite(ob)) return res.status(400).json({ error: 'Opening balance must be a number' });
+      body.openingBalance = Math.round(ob * 100) / 100;
+      if (Math.abs(body.openingBalance - oldOpening) > 0.004 && !hasPermission(req, 'editOpeningBalances'))
+        return res.status(403).json({ error: noAccess('editOpeningBalances') });
+    } else delete body.openingBalance;
     Object.assign(acc, body);
     const newOpening = Number(acc.openingBalance) || 0;
     acc.currentBalance += newOpening - oldOpening;
@@ -177,6 +184,7 @@ router.put('/:id/adjust', requireAuth, requirePermission('cashAccounts', 'chartO
 // DELETE a cash account entry - syncs balance across all accounts
 router.delete('/:id/entries/:source/:sourceId', requireAuth, manage, async (req, res) => {
   try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
     const { id, source, sourceId } = req.params;
     if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(sourceId))
       return res.status(400).json({ error: 'Invalid ID' });
@@ -208,6 +216,7 @@ router.delete('/:id/entries/:source/:sourceId', requireAuth, manage, async (req,
 // PUT update a cash account entry amount/description
 router.put('/:id/entries/:source/:sourceId', requireAuth, manage, async (req, res) => {
   try {
+    if (!hasPermission(req, 'canEditPastEntries')) return res.status(403).json({ error: noAccess('canEditPastEntries') });
     const { id, source, sourceId } = req.params;
     const { amount, description, date } = req.body;
     if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(sourceId))
