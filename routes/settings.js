@@ -45,7 +45,7 @@ router.put('/', async (req, res) => {
     // Invoice numbering and layout belong to Invoice Settings; company details are admin only
     const eff = effectivePermissions(req.user);
     const touches = keys => keys.some(k => req.body[k] !== undefined);
-    if (touches(['irdNumberingEnabled', 'irdBranchCode', 'invoiceLayout', 'invoiceStartNumber', 'irdNextSerial', 'irdResetCycle', 'irdMonthStyle', 'irdSerialDigits']) && !eff.invoiceSettings)
+    if (touches(['irdNumberingEnabled', 'irdBranchCode', 'invoiceLayout', 'invoiceStartNumber', 'irdNextSerial', 'irdResetCycle']) && !eff.invoiceSettings)
       return res.status(403).json({ error: 'You don\'t have access to Invoice Settings.' });
     if (touches(COMPANY_FIELDS) && !eff.companySettings)
       return res.status(403).json({ error: 'You don\'t have access to Company settings.' });
@@ -57,7 +57,7 @@ router.put('/', async (req, res) => {
       if (/\s/.test(irdBranchCode || '')) {
         return res.status(400).json({ error: 'Branch code cannot contain spaces.' });
       }
-      const sample = formatIrd({ irdMonthStyle: req.body.irdMonthStyle, irdSerialDigits: req.body.irdSerialDigits }, new Date(), 0, clean);
+      const sample = formatIrd({}, new Date(), 0, clean);
       if (sample.length > 40) {
         return res.status(400).json({ error: `Branch code too long — resulting invoice number would exceed 40 characters (got ${sample.length}, max 40).` });
       }
@@ -68,18 +68,10 @@ router.put('/', async (req, res) => {
     // Starting numbers when moving over from manual bills (checked before anything is saved)
     if (req.body.invoiceStartNumber !== undefined && req.body.invoiceStartNumber !== '' && req.body.invoiceStartNumber !== null)
       update.invoiceStartNumber = wholeNumber(req.body.invoiceStartNumber, 'Next invoice number');
-    // IRD number style and yearly restart
+    // When the IRD serial restarts
     if (req.body.irdResetCycle !== undefined) {
       if (!['never', 'april', 'january'].includes(req.body.irdResetCycle)) return res.status(400).json({ error: 'Choose when the IRD serial restarts' });
       update.irdResetCycle = req.body.irdResetCycle;
-    }
-    if (req.body.irdMonthStyle !== undefined) {
-      if (!['joined', 'separated'].includes(req.body.irdMonthStyle)) return res.status(400).json({ error: 'Choose how the year and month are written' });
-      update.irdMonthStyle = req.body.irdMonthStyle;
-    }
-    if (req.body.irdSerialDigits !== undefined) {
-      if (![4, 5].includes(Number(req.body.irdSerialDigits))) return res.status(400).json({ error: 'Serial digits must be 4 or 5' });
-      update.irdSerialDigits = Number(req.body.irdSerialDigits);
     }
     let irdSerial = null;
     if (req.body.irdNextSerial !== undefined && req.body.irdNextSerial !== '' && req.body.irdNextSerial !== null)

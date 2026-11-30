@@ -12,17 +12,10 @@ function buildIrdNumber(date, branchCode, serial) {
   return `${yy}${mmm}_${qqqq}_${serial}`;
 }
 
-// The IRD number as set in Invoice Settings: year and month joined (26NOV, as in the Gazette example) or
-// separated (26_NOV), and the serial padded to 5 digits (00001) or 4 (0001). A serial longer than that
-// simply has more digits.
+// The IRD number for a serial: YYMMM_QQQQ_XXXXX with the branch code from Invoice Settings (or the one
+// given), the serial zero-padded to 5 digits (a serial past 99999 simply has more digits)
 function formatIrd(settings, date, serial, branchCode) {
-  const d = date ? new Date(date) : new Date();
-  const yy = String(d.getFullYear()).slice(-2);
-  const mmm = MONTH_ABBR[d.getMonth()];
-  const qqqq = String(branchCode !== undefined ? branchCode : settings.irdBranchCode || '').toUpperCase().replace(/\s+/g, '');
-  const sep = settings.irdMonthStyle === 'separated' ? '_' : '';
-  const digits = Number(settings.irdSerialDigits) === 4 ? 4 : 5;
-  return `${yy}${sep}${mmm}_${qqqq}_${String(serial).padStart(digits, '0')}`;
+  return buildIrdNumber(date, branchCode !== undefined ? branchCode : settings.irdBranchCode, String(serial).padStart(5, '0'));
 }
 
 module.exports = { buildIrdNumber, formatIrd, MONTH_ABBR };

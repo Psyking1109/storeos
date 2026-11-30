@@ -989,7 +989,7 @@ async function saveIrdSettings(){
   savingIrd.value=true;irdSettingsErr.value='';
   try{
     const body={irdNumberingEnabled:irdSettings.value.irdNumberingEnabled,irdBranchCode:irdSettings.value.irdBranchCode,
-      irdResetCycle:irdSettings.value.irdResetCycle||'never',irdMonthStyle:irdSettings.value.irdMonthStyle||'joined',irdSerialDigits:Number(irdSettings.value.irdSerialDigits)===4?4:5};
+      irdResetCycle:irdSettings.value.irdResetCycle||'never'};
     const ser=irdSettings.value.irdNextSerial;
     if(ser!==''&&ser!==undefined&&ser!==null&&String(ser)!==String(irdSerialOrig.value)){
       if(!Number.isInteger(Number(ser))||Number(ser)<1){irdSettingsErr.value='Next serial must be a whole number of 1 or more';savingIrd.value=false;return;}
@@ -1573,11 +1573,11 @@ function openInvType(t){eInvType.value=t?{...t,yearStart:t.yearStart||'january',
 // Number the next invoice of this type gets, as it will look today
 // IRD Gazette numbering takes over for a type that uses it (when it is on): then its next number is the IRD one
 // IRD preview with the next serial typed in Invoice Settings (before it is saved)
-// Built here from what is on screen (branch, style, digits, next serial), so it follows edits before Save
+// Built here from what is on screen (branch, next serial), so it follows edits before Save
 const irdPreviewShown=computed(()=>{const st=irdSettings.value;const br=String(st.irdBranchCode||'').toUpperCase().replace(/\s+/g,'');if(!br)return '';
   let ser=Number(st.irdNextSerial);if(!(Number.isInteger(ser)&&ser>0)){const m=/_(\d+)$/.exec(st.preview||'');ser=m?Number(m[1]):1;}
   const d=new Date();const mmm=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][d.getMonth()];
-  return String(d.getFullYear()).slice(-2)+(st.irdMonthStyle==='separated'?'_':'')+mmm+'_'+br+'_'+String(ser).padStart(Number(st.irdSerialDigits)===4?4:5,'0');});
+  return String(d.getFullYear()).slice(-2)+mmm+'_'+br+'_'+String(ser).padStart(5,'0');});
 const invTypeUsesIrd=computed(()=>!!(irdSettings.value.irdNumberingEnabled&&irdSettings.value.irdBranchCode&&eInvType.value&&eInvType.value.useIrdNumbering!==false));
 const invTypePreview=computed(()=>{const t=eInvType.value||{};
   if(invTypeUsesIrd.value)return irdPreviewShown.value;

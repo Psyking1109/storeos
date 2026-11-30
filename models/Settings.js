@@ -8,9 +8,6 @@ const settingsSchema = new mongoose.Schema({
   irdBranchCode:       { type: String, default: '', trim: true, uppercase: true },
   // When the IRD serial goes back to 00001: never, every 1 April (financial year) or every 1 January
   irdResetCycle:       { type: String, enum: ['never', 'april', 'january'], default: 'never' },
-  // How the IRD number looks: 26NOV_… (joined, the Gazette example) or 26_NOV_…, and 5- or 4-digit serials
-  irdMonthStyle:       { type: String, enum: ['joined', 'separated'], default: 'joined' },
-  irdSerialDigits:     { type: Number, enum: [4, 5], default: 5 },
   // Standard INV-0001 numbering: the lowest number the next invoice may get (moving over from manual bills)
   invoiceStartNumber:  { type: Number, default: 1, min: 1 },
   // ── Company / Supplier details ──
