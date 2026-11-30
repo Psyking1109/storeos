@@ -29,6 +29,7 @@ function rowType(e, docs) {
   if (e.sourceType === 'customer') return e.narration === 'opening' ? 'Opening balance' : e.credit > 0 ? 'Payment' : 'Refund';
   const doc = docs.get(String(e.sourceId));
   if (doc && doc.type === 'credit_note') return 'Credit note';
+  if (e.sourceType === 'invoice' && /^receipt:/.test(e.narration || '')) return e.debit > 0 ? 'Refund' : 'Payment';
   if (e.sourceType === 'invoice') return e.debit > 0 ? 'Invoice' : 'Payment';
   if (e.sourceType === 'purchase') return e.credit > 0 ? 'Purchase' : 'Payment';
   return 'Entry';

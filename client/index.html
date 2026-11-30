@@ -571,7 +571,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td class="mn" style="text-align:right" :class="c.balance>0?'cr':'cg'">{{f(c.balance)}}
             <div v-if="n(c.openingDue)" style="font-size:10px;color:var(--tx3)">incl. opening {{n(c.openingDue)>0?'due':'credit'}} {{f(Math.abs(n(c.openingDue)))}}</div>
           </td>
-          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button><button class="btn btn-b btn-sm" @click="openPartyStmt('customer',c)">Statement</button><button v-if="n(c.openingBalance)" class="btn btn-o btn-sm" @click="openOpPay(c)" :title="n(c.openingDue)>0?'Record money received on the opening balance':n(c.openingDue)<0?'Record paying back the opening credit':'Opening balance settled'">Opening</button></div></td>
+          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCust(c)">Edit</button><button class="btn btn-b btn-sm" @click="openPartyStmt('customer',c)">Statement</button><button class="btn btn-g btn-sm" @click="openPayment(c)" title="Record a payment from this customer, or a refund">Payment</button></div></td>
         </tr>
         <tr v-if="!custs.length"><td colspan="5" class="emp"><div class="eic">👥</div><div>No customers</div></td></tr>
       </tbody>
@@ -2216,46 +2216,136 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
   </div>
 </div>
 
-<!-- CUSTOMER OPENING BALANCE PAYMENTS -->
-<div class="mo" v-if="mOpPay&&opCust" @click.self="mOpPay=false">
-  <div class="md md-sm"><div class="mh"><h3>Opening Balance — {{opCust.name}}</h3><button class="xbtn" @click="mOpPay=false">×</button></div>
+<!-- CUSTOMER PAYMENTS: receive (spread over bills, change back), refund, history -->
+<div class="mo" v-if="mPm&&pmC" @click.self="mPm=false">
+  <div class="md" style="max-width:760px"><div class="mh"><h3>Payment — {{pmC.name}}</h3><button class="xbtn" @click="mPm=false">×</button></div>
     <div class="mb">
-      <div class="fr" style="margin-bottom:10px">
-        <div class="fl"><label>Opening balance</label><div class="fc mn" :class="n(opCust.openingBalance)>0?'cr':'cg'">{{f(opCust.openingBalance)}}</div></div>
-        <div class="fl"><label>{{n(opCust.openingDue)>=0?'Still to receive':'Still to pay back'}}</label><div class="fc mn" style="font-weight:700">{{f(Math.abs(n(opCust.openingDue)))}}</div></div>
+      <div class="tabs">
+        <div class="tab" :class="{active:pmTab==='receive'}" @click="pmTab='receive';mErr=''">💰 Receive<span v-if="pmTotalOwed" style="font-weight:400;color:var(--tx3)"> · owes {{f(pmTotalOwed)}}</span></div>
+        <div class="tab" :class="{active:pmTab==='refund'}" @click="pmTab='refund';mErr=''">↩ Refund<span v-if="pmRefRows.length" style="font-weight:400;color:var(--tx3)"> · credit {{f(pmRefRows.reduce((s,r)=>s+r.open,0))}}</span></div>
+        <div class="tab" :class="{active:pmTab==='history'}" @click="pmTab='history';mErr=''">🧾 History</div>
       </div>
-      <template v-if="n(opCust.openingDue)">
-        <div class="fg">
-          <div class="fr">
-            <div class="fl"><label>{{n(opCust.openingDue)>0?'Amount received':'Amount paid back'}} *</label><input v-model="eOpPay.amount" type="number" step="0.01" min="0" class="fc" @blur="eOpPay.amount=Math.round(n(eOpPay.amount)*100)/100"/></div>
-            <div class="fl"><label>Date *</label><input v-model="eOpPay.date" type="date" class="fc"/></div>
+      <div v-if="pmLoading" style="color:var(--tx3);font-size:12px;margin-bottom:8px">Loading…</div>
+
+      <!-- RECEIVE -->
+      <template v-if="pmTab==='receive'">
+        <div v-if="!pmRows.length&&!pmLoading" class="emp" style="padding:20px"><div class="eic">✅</div><div>Nothing is owed — no unpaid bills.</div></div>
+        <template v-else>
+          <div class="fg">
+            <div class="fr">
+              <div class="fl"><label>Amount received *</label><input v-model="pmF.amount" type="number" step="0.01" min="0" class="fc" style="font-size:18px;font-weight:700" placeholder="0.00" @input="pmAmountInput"/></div>
+              <div class="fl"><label>Date</label><input v-model="pmF.date" type="date" class="fc"/></div>
+            </div>
+            <div class="fr">
+              <div class="fl"><label>Paid by</label>
+              <div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF,'bank')">🏦 Bank / Transfer</button></div></div>
+            <div class="fl" v-if="pmF.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmF.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            <div class="fl" v-else><label>Bank Account</label><select v-model="pmF.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            </div>
           </div>
-          <div class="fr">
-            <div class="fl"><label>{{n(opCust.openingDue)>0?'Received into':'Paid from'}}</label><select v-model="eOpPay.paymentMode" class="fc"><option value="cash">Cash</option><option value="bank">Bank</option></select></div>
-            <div class="fl" v-if="eOpPay.paymentMode==='cash'"><label>Cash Account *</label><select v-model="eOpPay.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
-            <div class="fl" v-else><label>Bank Account *</label><select v-model="eOpPay.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;gap:8px;flex-wrap:wrap">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Bills it pays <span style="text-transform:none;letter-spacing:0">— oldest first{{pmAuto?' (filled in for you)':''}}</span></div>
+            <div style="display:flex;gap:6px"><button class="btn btn-o btn-sm" @click="pmPayAll">Pay all</button><button v-if="!pmAuto" class="btn btn-o btn-sm" @click="pmAutoOn" :disabled="!n(pmF.amount)">Auto fill</button><button class="btn btn-o btn-sm" @click="pmClear">Clear</button></div>
           </div>
-          <div class="fr">
-            <div class="fl"><label>Reference</label><input v-model="eOpPay.reference" class="fc" placeholder="Receipt / slip no."/></div>
-            <div class="fl"><label>Note</label><input v-model="eOpPay.note" class="fc"/></div>
+          <div class="tw"><table>
+            <thead><tr><th style="width:30px"></th><th>Bill</th><th>Date</th><th style="text-align:right">Owed</th><th style="text-align:right;width:130px">Pay now</th></tr></thead>
+            <tbody>
+              <tr v-for="r in pmRows" :key="r.key" :style="r.on?'background:rgba(39,192,122,.06)':''">
+                <td><input type="checkbox" :checked="r.on" @change="pmToggle(r)" style="width:16px;height:16px;cursor:pointer"/></td>
+                <td style="font-weight:600;cursor:pointer" @click="pmToggle(r)">{{r.label}}<div v-if="r.total" style="font-size:10px;color:var(--tx3);font-weight:400">bill total {{f(r.total)}}</div></td>
+                <td class="mn" style="font-size:11px">{{String(r.date||'').slice(0,10)}}</td>
+                <td class="mn" style="text-align:right">{{f(r.open)}}</td>
+                <td><input v-model="r.pay" type="number" step="0.01" min="0" :max="r.open" class="fc" style="text-align:right;padding:4px 7px" placeholder="0.00" @input="pmPayInput(r)"/></td>
+              </tr>
+            </tbody>
+          </table></div>
+          <div style="margin-top:12px;background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);padding:10px 12px;display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:13px">
+            <span style="color:var(--tx3)">Received</span><span class="mn">{{f(pmF.amount)}}</span>
+            <span style="color:var(--tx3)">Paid to bills</span><span class="mn">{{f(pmApplied)}}</span>
+            <template v-if="pmChange>0.004"><span style="font-weight:700;color:var(--acc)">Change to give back</span><span class="mn" style="font-weight:700;color:var(--acc)">{{f(pmChange)}}</span></template>
+            <template v-else-if="pmChange<-0.004"><span class="cr" style="font-weight:700">Bills are more than received by</span><span class="mn cr" style="font-weight:700">{{f(-pmChange)}}</span></template>
+            <template v-else-if="n(pmF.amount)"><span class="cg" style="font-weight:700">Exact — no change</span><span></span></template>
+          </div>
+          <div v-if="pmChange>0.004" class="fg" style="margin-top:10px;border:1px dashed var(--acc);border-radius:var(--r);padding:10px">
+            <div class="fr">
+              <div class="fl"><label>Give the change back by</label>
+              <div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" :class="pmF.change.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmF.change,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmF.change.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmF.change,'bank')">🏦 Bank / Transfer</button></div></div>
+            <div class="fl" v-if="pmF.change.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmF.change.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            <div class="fl" v-else><label>Bank Account</label><select v-model="pmF.change.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            </div>
+          </div>
+          <div class="fr" style="margin-top:10px">
+            <div class="fl"><label>Reference</label><input v-model="pmF.reference" class="fc" placeholder="Slip / transfer no."/></div>
+            <div class="fl"><label>Note</label><input v-model="pmF.note" class="fc"/></div>
+          </div>
+        </template>
+      </template>
+
+      <!-- REFUND -->
+      <template v-if="pmTab==='refund'">
+        <div v-if="!pmRefRows.length&&!pmLoading" class="emp" style="padding:20px"><div class="eic">👍</div><div>No credit to refund.<div style="font-size:11px;color:var(--tx3);margin-top:4px">Credit comes from a return on a bill that was already paid, or a minus opening balance. Change on a payment is given back in the Receive tab.</div></div></div>
+        <template v-else>
+          <div class="tw"><table>
+            <thead><tr><th style="width:30px"></th><th>Credit from</th><th>Date</th><th style="text-align:right">Credit</th><th style="text-align:right;width:130px">Refund now</th></tr></thead>
+            <tbody>
+              <tr v-for="r in pmRefRows" :key="r.key" :style="r.on?'background:rgba(240,165,0,.06)':''">
+                <td><input type="checkbox" :checked="r.on" @change="pmRefToggle(r)" style="width:16px;height:16px;cursor:pointer"/></td>
+                <td style="font-weight:600">{{r.label}}<div v-if="r.total" style="font-size:10px;color:var(--tx3);font-weight:400">overpaid after a return</div></td>
+                <td class="mn" style="font-size:11px">{{String(r.date||'').slice(0,10)}}</td>
+                <td class="mn" style="text-align:right">{{f(r.open)}}</td>
+                <td><input v-model="r.pay" type="number" step="0.01" min="0" :max="r.open" class="fc" style="text-align:right;padding:4px 7px" @input="pmRefInput(r)"/></td>
+              </tr>
+            </tbody>
+          </table></div>
+          <div class="fg" style="margin-top:12px">
+            <div class="fr">
+              <div class="fl"><label>Refund by</label>
+              <div style="display:flex;gap:6px"><button type="button" class="btn btn-sm" :class="pmRf.paymentMode==='cash'?'btn-p':'btn-o'" @click="pmSetMode(pmRf,'cash')">💵 Cash</button><button type="button" class="btn btn-sm" :class="pmRf.paymentMode==='bank'?'btn-p':'btn-o'" @click="pmSetMode(pmRf,'bank')">🏦 Bank / Transfer</button></div></div>
+            <div class="fl" v-if="pmRf.paymentMode==='cash'"><label>Cash Account</label><select v-model="pmRf.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            <div class="fl" v-else><label>Bank Account</label><select v-model="pmRf.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
+            </div>
+            <div class="fr">
+              <div class="fl"><label>Date</label><input v-model="pmRf.date" type="date" class="fc"/></div>
+              <div class="fl"><label>Reference</label><input v-model="pmRf.reference" class="fc"/></div>
+            </div>
+          </div>
+          <div style="margin-top:10px;font-size:14px;text-align:right">Refund total <b class="mn" style="color:var(--acc)">{{f(pmRefTotal)}}</b></div>
+        </template>
+      </template>
+
+      <!-- HISTORY -->
+      <template v-if="pmTab==='history'">
+        <div v-if="!pmHist.receipts.length&&!pmHist.openingPayments.length" class="emp" style="padding:20px"><div class="eic">🧾</div><div>No payments recorded here yet.</div></div>
+        <div v-for="rc in pmHist.receipts" :key="rc._id" style="border:1px solid var(--brd2);border-radius:var(--r);padding:10px;margin-bottom:8px">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+            <div><b>{{rc.receiptNo}}</b> <span class="badge" :class="rc.kind==='payment'?'bpaid':'bpend'">{{rc.kind==='payment'?'Received':'Refunded'}}</span>
+              <div style="font-size:11px;color:var(--tx3)">{{String(rc.date||'').slice(0,10)}} · {{rc.accountName}}<span v-if="rc.reference"> · {{rc.reference}}</span></div></div>
+            <div style="text-align:right"><div class="mn" style="font-weight:700">{{f(rc.amount)}}</div><button class="btn btn-d btn-sm" style="margin-top:4px" @click="undoPmReceipt(rc)" :disabled="saving">Undo</button></div>
+          </div>
+          <div style="font-size:12px;margin-top:6px;color:var(--tx2)">
+            <span v-for="(al,i) in rc.allocations" :key="i">{{i?' · ':''}}{{al.kind==='opening'?'Opening balance':al.invoiceNo}} {{f(al.amount)}}</span>
+            <span v-if="n(rc.change&&rc.change.amount)" style="color:var(--acc)"> · change back {{f(rc.change.amount)}} ({{rc.change.accountName}})</span>
           </div>
         </div>
+        <template v-if="pmHist.openingPayments.length">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:10px 0 4px">Earlier opening-balance payments</div>
+          <table><tbody>
+            <tr v-for="p in pmHist.openingPayments" :key="p._id">
+              <td class="mn" style="font-size:11px">{{String(p.date||'').slice(0,10)}}</td>
+              <td style="font-size:12px">{{p.accountName}}<span v-if="p.reference" style="color:var(--tx3)"> · {{p.reference}}</span></td>
+              <td class="mn" style="text-align:right">{{f(p.amount)}}</td>
+              <td style="width:30px"><button class="btn btn-d btn-sm" @click="delOpPay(p)" :disabled="saving" title="Delete">×</button></td>
+            </tr>
+          </tbody></table>
+        </template>
       </template>
-      <div v-else class="al" style="background:var(--sur2);color:var(--tx2)">The opening balance is fully settled.</div>
       <div v-if="mErr" class="al al-d" style="margin-top:10px">{{mErr}}</div>
-      <div v-if="(opCust.openingPayments||[]).length" style="margin-top:12px">
-        <div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:4px">Recorded</div>
-        <table><tbody>
-          <tr v-for="p in opCust.openingPayments" :key="p._id">
-            <td class="mn" style="font-size:11px">{{String(p.date||'').slice(0,10)}}</td>
-            <td style="font-size:12px">{{p.accountName}}<span v-if="p.reference" style="color:var(--tx3)"> · {{p.reference}}</span></td>
-            <td class="mn" style="text-align:right">{{f(p.amount)}}</td>
-            <td style="width:30px"><button class="btn btn-d btn-sm" @click="delOpPay(p)" :disabled="saving" title="Delete">×</button></td>
-          </tr>
-        </tbody></table>
-      </div>
     </div>
-    <div class="mf"><button class="btn btn-o" @click="mOpPay=false">Close</button><button v-if="n(opCust.openingDue)" class="btn btn-p" @click="saveOpPay" :disabled="saving">{{n(opCust.openingDue)>0?'Record Receipt':'Record Payment'}}</button></div>
+    <div class="mf">
+      <button class="btn btn-o" @click="mPm=false">Close</button>
+      <button v-if="pmTab==='receive'&&pmRows.length" class="btn btn-p" @click="savePmReceive" :disabled="saving||!n(pmF.amount)||!pmApplied||pmChange<-0.004">{{pmChange>0.004?'Save — '+f(pmApplied)+' to bills, '+f(pmChange)+' change':'Save Payment'}}</button>
+      <button v-if="pmTab==='refund'&&pmRefRows.length" class="btn btn-p" @click="savePmRefund" :disabled="saving||!pmRefTotal">Refund {{f(pmRefTotal)}}</button>
+    </div>
   </div>
 </div>
 

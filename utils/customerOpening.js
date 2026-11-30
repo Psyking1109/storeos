@@ -96,7 +96,8 @@ async function addPayment(customerId, body) {
   if (!acc) fail(`Select the ${mode} account`);
 
   const moneyIn = due > 0;   // they pay us; otherwise we pay them back
-  const payment = { _id: new mongoose.Types.ObjectId(), date, amount, paymentMode: mode,
+  // A customer receipt passes the id it will remember (utils/customerReceipts.js)
+  const payment = { _id: body.paymentId || new mongoose.Types.ObjectId(), date, amount, paymentMode: mode,
     cashAccount: mode === 'cash' ? acc._id : undefined, bankAccount: mode === 'bank' ? acc._id : undefined,
     accountName: acc.name, reference: String(body.reference || '').trim(), note: String(body.note || '').trim() };
   const updated = await Customer.findByIdAndUpdate(c._id,
@@ -114,12 +115,15 @@ async function addPayment(customerId, body) {
 }
 
 // Undo one of those payments: the till / bank, the customer's balance and the ledger all go back
-async function deletePayment(customerId, paymentId) {
+// A payment made by a customer receipt is undone with that receipt (opts.fromReceipt), not on its own
+async function deletePayment(customerId, paymentId, opts = {}) {
   if (!mongoose.isValidObjectId(customerId) || !mongoose.isValidObjectId(paymentId)) fail('Invalid ID format');
   const c = await Customer.findById(customerId);
   if (!c) { const e = new Error('Not found'); e.status = 404; throw e; }
   const p = (c.openingPayments || []).find(x => String(x._id) === String(paymentId));
   if (!p) { const e = new Error('Payment not found'); e.status = 404; throw e; }
+  if (/^receipt:/.test(p.note || '') && !opts.fromReceipt)
+    fail(`This was part of receipt ${p.reference || ''}. Undo that receipt from the customer's Payment history instead.`);
   // Which way the money went is in its ledger rows (the opening balance's sign may differ by now)
   const rows = await Ledger.find({ sourceType: 'customer', sourceId: p._id });
   const moneyRow = rows.find(r => r.accountType === 'cash' || r.accountType === 'bank');

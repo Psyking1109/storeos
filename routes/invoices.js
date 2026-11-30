@@ -11,6 +11,7 @@ const Counter     = require('../models/Counter');
 const Settings    = require('../models/Settings');
 const Cheque      = require('../models/Cheque');
 const BankStatementLine = require('../models/BankStatementLine');
+const CustomerReceipt = require('../models/CustomerReceipt');
 const { buildIrdNumber } = require('../utils/irdNumbering');
 const { loadTaxMap, saleTaxRows } = require('../utils/taxAccounts');
 const { requirePermission } = require('../middleware/auth');
@@ -684,6 +685,8 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
     if (inv.type === 'invoice') {
       if (await Invoice.exists({ creditNoteFor: inv._id }))
         return res.status(400).json({ error: 'This invoice has credit notes. Delete those first.' });
+      const rcpt = await CustomerReceipt.findOne({ 'allocations.invoice': inv._id }).select('receiptNo');
+      if (rcpt) return res.status(400).json({ error: `Receipt ${rcpt.receiptNo} paid or refunded part of this invoice. Undo it first (Customers → Payment → History).` });
       if (await BankStatementLine.exists({ 'matches.refId': inv._id }))
         return res.status(400).json({ error: 'This invoice is matched to a bank statement line. Undo that reconciliation first.' });
       const chqs = await Cheque.find({ invoice: inv._id });

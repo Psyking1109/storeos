@@ -5,6 +5,7 @@ const Invoice = require('../models/Invoice');
 const { requirePermission } = require('../middleware/auth');
 const { customerStatement } = require('../utils/statement');
 const escapeRegex = require('../utils/escapeRegex');
+const receipts = require('../utils/customerReceipts');
 const { setOpening, addPayment, deletePayment, withOpening, parseOpening, parseDate, checkOpening } = require('../utils/customerOpening');
 
 // The opening balance has its own route logic: never let a plain field update touch it
@@ -78,6 +79,31 @@ router.post('/:id/opening-payments', async (req, res) => {
 });
 router.delete('/:id/opening-payments/:paymentId', async (req, res) => {
   try { res.json(withOpening(await deletePayment(req.params.id, req.params.paymentId))); }
+  catch (err) { send(res, err, 500); }
+});
+
+// Payments over several bills, change given back, and refunds (utils/customerReceipts.js)
+router.get('/:id/open-items', async (req, res) => {
+  try { res.json(await receipts.openItems(req.params.id)); } catch (err) { send(res, err, 500); }
+});
+router.get('/:id/receipts', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const c = await Customer.findById(req.params.id);
+    if (!c) return res.status(404).json({ error: 'Not found' });
+    // Opening-balance payments recorded on their own (before receipts existed) are listed with them
+    const older = (c.openingPayments || []).filter(p => !/^receipt:/.test(p.note || ''));
+    res.json({ receipts: await receipts.listReceipts(c._id), openingPayments: older });
+  } catch (err) { send(res, err, 500); }
+});
+router.post('/:id/receipts', async (req, res) => {
+  try {
+    const rc = req.body.kind === 'refund' ? await receipts.recordRefund(req.params.id, req.body) : await receipts.recordPayment(req.params.id, req.body);
+    res.status(201).json(rc);
+  } catch (err) { send(res, err, 500); }
+});
+router.delete('/:id/receipts/:receiptId', async (req, res) => {
+  try { await receipts.deleteReceipt(req.params.id, req.params.receiptId); res.json({ message: 'Undone' }); }
   catch (err) { send(res, err, 500); }
 });
 

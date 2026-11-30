@@ -1302,25 +1302,105 @@ async function saveCust(){
   try{if(c._id)await api('PUT','/customers/'+c._id,body);else await api('POST','/customers',body);mCust.value=false;loadCusts();}
   catch(e){mErr.value=e.message;}
   saving.value=false;}
-// Money received on a customer's opening balance (or paid back when it is a credit)
-const mOpPay=ref(false);const opCust=ref(null);const eOpPay=ref({});
-function openOpPay(c){opCust.value=c;eOpPay.value={amount:Math.abs(n(c.openingDue)),date:today,paymentMode:'cash',cashAccount:'',bankAccount:'',reference:'',note:''};mErr.value='';loadCas();loadBaccs();mOpPay.value=true;}
-async function saveOpPay(){
-  const p=eOpPay.value,c=opCust.value;if(!c)return;
-  if(!(n(p.amount)>0)){mErr.value='Enter the amount';return;}
-  if(n(p.amount)>Math.abs(n(c.openingDue))+0.004){mErr.value='Only '+f(Math.abs(n(c.openingDue)))+' is left open on the opening balance';return;}
-  if(!p.date){mErr.value='Enter the date';return;}
-  if(p.paymentMode==='cash'&&!p.cashAccount){mErr.value='Select the cash account';return;}
-  if(p.paymentMode==='bank'&&!p.bankAccount){mErr.value='Select the bank account';return;}
-  saving.value=true;mErr.value='';
-  try{opCust.value=await api('POST','/customers/'+c._id+'/opening-payments',{...p,amount:n(p.amount),cashAccount:p.paymentMode==='cash'?p.cashAccount:undefined,bankAccount:p.paymentMode==='bank'?p.bankAccount:undefined});
-    eOpPay.value={...p,amount:Math.abs(n(opCust.value.openingDue)),reference:'',note:''};loadCusts();loadCas();loadBaccs();}
+// ── Customer payments (Customers → Payment) ───────────────────────────────────
+// Receive: type what they paid; it is spread over their unpaid bills oldest first (untick or change any
+// line). Anything over the bills ticked is change given back by cash or bank.
+// Refund: pay back credit they have (a return on a paid bill, or a negative opening balance).
+const mPm=ref(false);const pmC=ref(null);const pmTab=ref('receive');const pmLoading=ref(false);
+const pmItems=ref({owed:[],credits:[],openingDue:0});const pmRows=ref([]);const pmRefRows=ref([]);const pmHist=ref({receipts:[],openingPayments:[]});
+const pmF=ref({});const pmRf=ref({});const pmAuto=ref(true);const pmAmtTyped=ref(false);
+const r2=x=>Math.round(n(x)*100)/100;
+// One cash account / bank account → picked for you
+function pmDefaultAcc(mode){const l=mode==='bank'?baccs.value:cas.value;return l.length===1?l[0]._id:'';}
+function pmMoney(m){return{paymentMode:m.paymentMode,cashAccount:m.paymentMode==='cash'?m.cashAccount:undefined,bankAccount:m.paymentMode==='bank'?m.bankAccount:undefined};}
+function pmSetMode(obj,mode){obj.paymentMode=mode;if(mode==='cash'&&!obj.cashAccount)obj.cashAccount=pmDefaultAcc('cash');if(mode==='bank'&&!obj.bankAccount)obj.bankAccount=pmDefaultAcc('bank');}
+async function openPayment(c,tab){
+  pmC.value=c;pmTab.value=tab||'receive';mErr.value='';mPm.value=true;
+  await Promise.all([loadCas(),loadBaccs()]);
+  pmF.value={amount:'',date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:'',
+    change:{paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank')}};
+  pmRf.value={date:today,paymentMode:'cash',cashAccount:pmDefaultAcc('cash'),bankAccount:pmDefaultAcc('bank'),reference:'',note:''};
+  pmAuto.value=true;pmAmtTyped.value=false;
+  await loadPm();
+  if(!tab&&!pmRows.value.length&&pmRefRows.value.length)pmTab.value='refund';}
+async function loadPm(){
+  if(!pmC.value)return;pmLoading.value=true;
+  try{
+    const [it,h]=await Promise.all([api('GET','/customers/'+pmC.value._id+'/open-items'),api('GET','/customers/'+pmC.value._id+'/receipts')]);
+    pmItems.value=it;pmHist.value=h;
+    const rows=[];
+    if(n(it.openingDue)>0.004)rows.push({key:'opening',opening:true,label:'Opening balance',date:it.openingDate,open:r2(it.openingDue),on:false,pay:''});
+    for(const i of it.owed)rows.push({key:i._id,invoice:i._id,label:i.invoiceNo,date:i.date,total:i.total,open:r2(i.balance),on:false,pay:''});
+    pmRows.value=rows;
+    const ref=[];
+    if(n(it.openingDue)<-0.004)ref.push({key:'opening',opening:true,label:'Opening credit',date:it.openingDate,open:r2(-it.openingDue),on:true,pay:r2(-it.openingDue)});
+    for(const i of it.credits)ref.push({key:i._id,invoice:i._id,label:i.invoiceNo,date:i.date,total:i.total,open:r2(-i.balance),on:true,pay:r2(-i.balance)});
+    pmRefRows.value=ref;
+    if(pmAmtTyped.value)pmAllocate();
+  }catch(e){mErr.value=e.message;}
+  pmLoading.value=false;}
+// Spread the amount over the bills, oldest first
+function pmAllocate(){let left=r2(pmF.value.amount);for(const r of pmRows.value){const x=Math.min(r.open,Math.max(0,left));r.pay=x>0?r2(x):'';r.on=x>0;left=r2(left-x);}}
+function pmAmountInput(){pmAmtTyped.value=String(pmF.value.amount)!=='';if(pmAuto.value)pmAllocate();}
+function pmAutoOn(){pmAuto.value=true;pmAllocate();}
+// Tick a bill: pay it in full, or what is left of the amount typed
+function pmToggle(r){
+  pmAuto.value=false;r.on=!r.on;
+  if(!r.on){r.pay='';}
+  else{const others=pmRows.value.filter(x=>x!==r&&x.on).reduce((s,x)=>s+n(x.pay),0);
+    const left=pmAmtTyped.value?r2(n(pmF.value.amount)-others):r.open;r.pay=r2(Math.min(r.open,Math.max(left,0))||r.open);}
+  if(!pmAmtTyped.value)pmF.value.amount=pmApplied.value||'';}
+function pmPayInput(r){pmAuto.value=false;if(n(r.pay)>r.open)r.pay=r.open;r.on=n(r.pay)>0;if(!pmAmtTyped.value)pmF.value.amount=pmApplied.value||'';}
+function pmPayAll(){pmAuto.value=false;for(const r of pmRows.value){r.on=true;r.pay=r.open;}if(!pmAmtTyped.value||n(pmF.value.amount)<pmApplied.value){pmF.value.amount=pmApplied.value;pmAmtTyped.value=true;}}
+function pmClear(){pmAuto.value=false;for(const r of pmRows.value){r.on=false;r.pay='';}}
+const pmApplied=computed(()=>r2(pmRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r.pay),0)));
+const pmTotalOwed=computed(()=>r2(pmRows.value.reduce((s,r)=>s+r.open,0)));
+const pmChange=computed(()=>r2(n(pmF.value.amount)-pmApplied.value));
+const pmRefTotal=computed(()=>r2(pmRefRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r.pay),0)));
+function pmAccErr(m,what){if(m.paymentMode==='cash'&&!m.cashAccount)return 'Select the cash account for '+what;if(m.paymentMode==='bank'&&!m.bankAccount)return 'Select the bank account for '+what;return '';}
+async function savePmReceive(){
+  const p=pmF.value;mErr.value='';
+  if(!(n(p.amount)>0)){mErr.value='Enter the amount received';return;}
+  if(!pmApplied.value){mErr.value='Tick the bills this payment is for';return;}
+  if(pmChange.value<-0.004){mErr.value='The bills ticked ('+f(pmApplied.value)+') are more than the amount received ('+f(p.amount)+')';return;}
+  let er=pmAccErr(p,'the payment');if(er){mErr.value=er;return;}
+  if(pmChange.value>0.004){er=pmAccErr(p.change,'the change');if(er){mErr.value=er;return;}}
+  const body={kind:'payment',amount:r2(p.amount),date:p.date,...pmMoney(p),reference:p.reference,note:p.note,
+    allocations:pmRows.value.filter(r=>r.on&&n(r.pay)>0).map(r=>r.opening?{opening:true,amount:r2(r.pay)}:{invoice:r.invoice,amount:r2(r.pay)}),
+    change:pmChange.value>0.004?pmMoney(p.change):undefined};
+  saving.value=true;
+  try{const rc=await api('POST','/customers/'+pmC.value._id+'/receipts',body);
+    pmF.value={...pmF.value,amount:'',reference:'',note:''};pmAmtTyped.value=false;pmAuto.value=true;
+    await loadPm();loadCusts();loadCas();loadBaccs();
+    alert(rc.receiptNo+' saved — '+f(rc.amount)+' received'+(n(rc.change&&rc.change.amount)?', change given back '+f(rc.change.amount):''));
+    if(!pmRows.value.length)pmTab.value='history';}
   catch(e){mErr.value=e.message;}
   saving.value=false;}
-async function delOpPay(pay){
-  const c=opCust.value;if(!c||!confirm('Delete this payment of '+f(pay.amount)+'? The money comes back out of '+(pay.accountName||'the account')+'.'))return;
+function pmRefToggle(r){r.on=!r.on;r.pay=r.on?r.open:'';}
+function pmRefInput(r){if(n(r.pay)>r.open)r.pay=r.open;r.on=n(r.pay)>0;}
+async function savePmRefund(){
+  const p=pmRf.value;mErr.value='';
+  if(!(pmRefTotal.value>0)){mErr.value='Enter how much to refund';return;}
+  const er=pmAccErr(p,'the refund');if(er){mErr.value=er;return;}
+  const body={kind:'refund',date:p.date,...pmMoney(p),reference:p.reference,note:p.note,
+    allocations:pmRefRows.value.filter(r=>r.on&&n(r.pay)>0).map(r=>r.opening?{opening:true,amount:r2(r.pay)}:{invoice:r.invoice,amount:r2(r.pay)})};
+  saving.value=true;
+  try{const rc=await api('POST','/customers/'+pmC.value._id+'/receipts',body);
+    pmRf.value={...pmRf.value,reference:'',note:''};await loadPm();loadCusts();loadCas();loadBaccs();
+    alert(rc.receiptNo+' saved — '+f(rc.amount)+' refunded');if(!pmRefRows.value.length)pmTab.value='history';}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
+async function undoPmReceipt(rc){
+  if(!confirm('Undo '+rc.receiptNo+' ('+f(rc.amount)+')? The bills go back to unpaid and the money comes back out of '+rc.accountName+'.'))return;
   saving.value=true;mErr.value='';
-  try{opCust.value=await api('DELETE','/customers/'+c._id+'/opening-payments/'+pay._id);eOpPay.value.amount=Math.abs(n(opCust.value.openingDue));loadCusts();loadCas();loadBaccs();}
+  try{await api('DELETE','/customers/'+pmC.value._id+'/receipts/'+rc._id);await loadPm();loadCusts();loadCas();loadBaccs();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;}
+// Opening-balance payments recorded before receipts existed
+async function delOpPay(pay){
+  const c=pmC.value;if(!c||!confirm('Delete this payment of '+f(pay.amount)+'? The money comes back out of '+(pay.accountName||'the account')+'.'))return;
+  saving.value=true;mErr.value='';
+  try{await api('DELETE','/customers/'+c._id+'/opening-payments/'+pay._id);await loadPm();loadCusts();loadCas();loadBaccs();}
   catch(e){mErr.value=e.message;}
   saving.value=false;}
 function openSupp(s){eSupp.value=s?{...s,brands:[...(s.brands||[])]}:{name:'',phone:'',email:'',address:'',brands:[]};suppBrandIn.value='';mSupp.value=true;}
@@ -1986,7 +2066,7 @@ tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
 previewInvNo,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
-openCust,saveCust,mOpPay,opCust,eOpPay,openOpPay,saveOpPay,delOpPay,openSupp,saveSupp,viewSuppHist,
+openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
 openBAcc,saveBAcc,delBAcc,bAccPreview,openBTx,saveBTx,delBTx,viewStmt,loadStmt,loadBTxs,mStockMovement,stockMovementData,viewStockMovement,mPODetail,poDet,newStage,openPODetail,savePayStage,delPayStage,toggleGoodsReceived,finalizePO,savePONotes,poPayOpen,poOrderedQty,poReceivedQty,poPaidPct,mReceive,recvLines,recvDate,recvNote,openReceive,saveReceive,delReceipt,mExtraCost,eCost,openExtraCost,saveExtraCost,delExtraCost,poTimeline,poFinFilt,poDetSrch,poDetSrchRes,poDetSrchProds,poDetAddItem,poDetAddManualItem,poDetRemoveItem,poDetAddLC,poDetRemoveLC,calcPodet:calcPoDet,savePoDetItems,poDetAddTaxToItem,mInvDetail,invDet,openInvDetail,converting,convertToInvoice,mDelivery,delivering,delItems,delDoc,openDeliveryModal,saveDelivery,mReturn,retInv,retItems,retTotal,retReason,retDate,retRestock,openReturn,calcReturnTotal,saveReturn,
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
