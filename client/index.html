@@ -3037,7 +3037,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <!-- Invoice Type + Number Preview -->
       <div class="fr" style="margin-bottom:10px">
         <div class="fl"><label>Invoice Type <span style="font-size:10px;color:var(--tx3)">(sets auto number)</span></label>
-          <select v-model="nInv.invoiceType" @change="previewInvNo" class="fc">
+          <select v-model="nInv.invoiceType" @change="onInvTypeChange" class="fc">
             <option value="">— Standard (INV-XXXX) —</option>
             <option v-for="t in invTypes" :key="t._id" :value="t._id">{{t.name}}</option>
           </select>
@@ -3063,7 +3063,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       </div>
       <!-- Tax Invoice Toggle + TIN Banner + Invoice Type Tax Toggles -->
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">
-        <button @click="nInv.taxInvoice=!nInv.taxInvoice" class="btn" :class="nInv.taxInvoice?'btn-p':'btn-o'">
+        <button @click="toggleTaxInvoice" class="btn" :class="nInv.taxInvoice?'btn-p':'btn-o'" :title="nInv.taxInvoice?'Switch to a Standard invoice: taxes added for you come off':'Make it a Tax Invoice: product and invoice-type taxes are added'">
           {{nInv.taxInvoice?'🧾 TAX INVOICE':'📄 Standard Invoice'}}
         </button>
         <!-- Toggle-mode taxes from invoice type -->

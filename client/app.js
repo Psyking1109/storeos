@@ -1170,29 +1170,47 @@ function srchProds(){
   },150);
 }
 
-function addProdToInv(p){
-  // Build default tax lines from product defaults + invoice type taxes
-  const dtl=(p.defaultTaxCodes||[]).map(code=>{
-    const tr=txRates.value.find(t=>t.code===code);
-    return tr?{taxCode:tr.code,taxName:tr.name,rate:tr.rate,reducedBy:tr.reducedBy||[],businessTax:tr.businessTax||false,amount:0}:null;
-  }).filter(Boolean);
-  // Add active invoice-type taxes (always + toggled-on), avoiding duplicates
-  for(const tc of nInv.value.invTypeTaxConfig||[]){
-    if((tc.mode==='always'||nInv.value.toggledTaxes[tc.taxCode])&&!dtl.some(d=>d.taxCode===tc.taxCode)){
-      const fullRate=txRates.value.find(t=>t.code===tc.taxCode);
-      dtl.push({taxCode:tc.taxCode,taxName:tc.taxName,rate:tc.rate,reducedBy:fullRate?.reducedBy||[],businessTax:fullRate?.businessTax||false,amount:0});
-    }
+// ── Taxes on invoice lines ──
+// Added for you only on a TAX INVOICE: the product's default taxes and the invoice type's "Always" taxes
+// (marked auto, so switching back to Standard takes them off again). A Standard invoice starts with none.
+// Taxes you choose yourself stay whichever it is: "+Tax" on a line, and the invoice type's on/off buttons.
+function invTaxLine(code,extra){
+  const tr=txRates.value.find(t=>t.code===code);if(!tr)return null;
+  return{taxCode:tr.code,taxName:tr.name,rate:tr.rate,reducedBy:tr.reducedBy||[],businessTax:tr.businessTax||false,amount:0,...extra};
+}
+function applyInvTaxesToItem(item){
+  const inv=nInv.value,cfg=inv.invTypeTaxConfig||[];
+  const typeCodes=new Set(cfg.map(tc=>tc.taxCode));
+  // what you added yourself (not auto, not an invoice-type tax)
+  const lines=(item.taxLines||[]).filter(tl=>!tl.auto&&!typeCodes.has(tl.taxCode));
+  const add=(code,extra,fallback)=>{if(lines.some(l=>l.taxCode===code))return;const l=invTaxLine(code,extra)||(fallback?{...fallback,...extra}:null);if(l)lines.push(l);};
+  for(const tc of cfg){
+    const fb={taxCode:tc.taxCode,taxName:tc.taxName,rate:tc.rate,reducedBy:[],businessTax:false,amount:0};
+    if(tc.mode==='toggle'&&inv.toggledTaxes[tc.taxCode])add(tc.taxCode,{},fb);
+    if(tc.mode==='always'&&inv.taxInvoice)add(tc.taxCode,{auto:true},fb);
   }
-  nInv.value.items.push({
+  if(inv.taxInvoice)for(const code of item.defaultTaxCodes||[])add(code,{auto:true});
+  item.taxLines=lines;
+}
+function applyInvTaxes(){for(const item of nInv.value.items||[])applyInvTaxesToItem(item);calcInv();}
+function toggleTaxInvoice(){nInv.value.taxInvoice=!nInv.value.taxInvoice;applyInvTaxes();}
+// Invoice type picked: its number preview, and its tax settings
+function onInvTypeChange(){previewInvNo();applyInvTypeTaxConfig(nInv.value.invoiceType);}
+
+function addProdToInv(p){
+  const item={
     product:p._id,productName:p.name,sku:p.sku||'',qty:1,trackStock:p.trackStock!==false,
     unit:p.unit||'pcs',unitPrice:p.sellingPrice||0,
-    taxLines:dtl,taxAmount:0,lineSubtotal:0,lineTotal:0,
+    defaultTaxCodes:[...(p.defaultTaxCodes||[])],
+    taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,
     allowLoose:p.allowLoose||false,looseMode:false,
     looseUnit:p.looseUnit||'',baseUnit:p.unit||'pcs',
     looseConversion:p.looseConversion||1,
     looseSellingPrice:p.looseSellingPrice||0,
     basePricePerUnit:p.sellingPrice||0
-  });
+  };
+  applyInvTaxesToItem(item);
+  nInv.value.items.push(item);
   iSrch.value='';iSrchRes.value=[];
   calcInv();
 }
@@ -1669,11 +1687,17 @@ function addTaxToInvType(code){
 function applyInvTypeTaxConfig(typeId){
   const t=invTypes.value.find(t=>t._id===typeId);
   if(!t||!(t.taxConfig&&t.taxConfig.length)){
+    // the old type's taxes come off the lines (applyInvTaxes still knows them), then forget them
+    const had=nInv.value.invTypeTaxConfig||[];
+    if(had.length&&nInv.value.items.length){const codes=new Set(had.map(tc=>tc.taxCode));for(const it of nInv.value.items)it.taxLines=(it.taxLines||[]).filter(tl=>!codes.has(tl.taxCode));}
     nInv.value.invTypeTaxConfig=[];
     nInv.value.toggledTaxes={};
-    if(nInv.value.items.length)applyInvTypeTaxesToItems();
+    applyInvTaxes();
     return;
   }
+  // taxes of a type picked before come off first
+  const prev=new Set((nInv.value.invTypeTaxConfig||[]).map(tc=>tc.taxCode));
+  if(prev.size)for(const it of nInv.value.items)it.taxLines=(it.taxLines||[]).filter(tl=>!prev.has(tl.taxCode)||(t.taxConfig||[]).some(tc=>tc.taxCode===tl.taxCode));
   nInv.value.invTypeTaxConfig=t.taxConfig;
   // Default: toggle-mode taxes start OFF
   const toggled={};
@@ -1687,26 +1711,10 @@ function applyInvTypeTaxConfig(typeId){
 
 function toggleInvTypeTax(code){
   nInv.value.toggledTaxes[code]=!nInv.value.toggledTaxes[code];
-  applyInvTypeTaxesToItems();
-  calcInv();
+  applyInvTaxes();
 }
-
-function applyInvTypeTaxesToItems(){
-  // Build active tax list from invoice type config
-  const activeTaxes=[];
-  for(const tc of nInv.value.invTypeTaxConfig||[]){
-    if(tc.mode==='always'||nInv.value.toggledTaxes[tc.taxCode]){
-      const fr=txRates.value.find(t=>t.code===tc.taxCode);activeTaxes.push({taxCode:tc.taxCode,taxName:tc.taxName,rate:tc.rate,reducedBy:fr?.reducedBy||[],amount:0});
-    }
-  }
-  // Update each item's tax lines with invoice-type taxes (preserve manually added taxes too)
-  for(const item of nInv.value.items){
-    // Remove old inv-type taxes, keep manually-added ones
-    const manual=item.taxLines.filter(tl=>!(nInv.value.invTypeTaxConfig||[]).some(tc=>tc.taxCode===tl.taxCode));
-    item.taxLines=[...manual,...activeTaxes.map(t=>({...t}))];
-  }
-  calcInv();
-}
+// (kept for older callers)
+function applyInvTypeTaxesToItems(){applyInvTaxes();}
 
 
 // ── INVOICE DETAIL ─────────────────────────────────────────────────────────
@@ -2144,7 +2152,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,toggleTaxInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
