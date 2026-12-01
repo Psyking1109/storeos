@@ -388,10 +388,10 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     // Cash in hand at the end of the chosen day, per the cash accounts
     const cashInHand = totalClosing;
 
-    // Sales last (just before the totals), so the day's other money is read first: the sales by type,
-    // then the part of them not yet received (credit sales by type)
+    // Sales last (just before the totals), so the day's other money is read first: the credit sales by
+    // type (not yet received), then the sales by type
     const isSales = r => r.type === 'sales', isCreditSales = r => r.type === 'receivable';
-    const ordered = [...rows.filter(r => !isSales(r) && !isCreditSales(r)), ...rows.filter(isSales), ...rows.filter(isCreditSales)];
+    const ordered = [...rows.filter(r => !isSales(r) && !isCreditSales(r)), ...rows.filter(isCreditSales), ...rows.filter(isSales)];
 
     res.json({
       date,
