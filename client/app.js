@@ -3,7 +3,9 @@ const {createApp,ref,computed,watch,onMounted}=Vue;
 const app=createApp({setup(){
 // Local calendar date (toISOString alone is UTC: before 05:30 in Sri Lanka it would give yesterday)
 const ymd=dt=>new Date(dt.getTime()-dt.getTimezoneOffset()*60000).toISOString().slice(0,10);
-const today=ymd(new Date());
+// Kept current: a tab left open overnight must not date new bills / payments yesterday
+let today=ymd(new Date());
+setInterval(()=>{today=ymd(new Date());},30000);
 const d=new Date();
 const todayStr=String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();
 const tok=ref(localStorage.getItem('sos_tok')||'');

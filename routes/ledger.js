@@ -9,6 +9,7 @@ const Cheque       = require('../models/Cheque');
 const CashTransfer = require('../models/CashTransfer');
 const BankTx       = require('../models/BankTx');
 const InvoiceType  = require('../models/InvoiceType');
+const CustomerReceipt = require('../models/CustomerReceipt');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const { postJournal, LEGACY_MONEY } = require('../utils/journal');
 
@@ -164,6 +165,7 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     const todayInvoices = await Invoice.find({ date: df, type: 'invoice' })
       .select('invoiceNo customerName total paid balance status invoiceTypeName invoiceType');
     const todayIds = todayInvoices.map(i => i._id);
+    const invIds = new Set(todayIds.map(String));
     const invItem = i => ({ ref: i.invoiceNo, name: i.customerName || 'Walk-in', amount: i.total, paid: i.paid, balance: i.balance || 0, status: i.status, invoiceId: i._id });
     // Sales split by invoice type (ML Sales, VAT, Non-VAT…; invoices with no type are "Standard").
     // By the type itself: bills saved before the type's name was stored on them still go to their type.
@@ -187,6 +189,14 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     const creditedOnDay = {};
     for (const cn of await Invoice.find({ type: 'credit_note', date: df, creditNoteFor: { $in: todayIds } }).select('creditNoteFor total').lean())
       creditedOnDay[String(cn.creditNoteFor)] = (creditedOnDay[String(cn.creditNoteFor)] || 0) + (cn.total || 0);
+    // Bills paid from the customer's advance credit (Customers → Payment): no money moves, so no ledger row.
+    // Not a credit sale; the money came in earlier (as an advance), so it is a debit line of its own below.
+    const fromAdvance = [];
+    for (const rc of await CustomerReceipt.find({ kind: 'payment', paymentMode: 'advance', date: { $lte: dayEnd }, 'allocations.invoice': { $in: todayIds } }).select('date allocations receiptNo').lean())
+      for (const a of rc.allocations || []) if (a.kind === 'invoice' && a.invoice && invIds.has(String(a.invoice)) && a.amount > 0) {
+        paidOnDay[String(a.invoice)] = (paidOnDay[String(a.invoice)] || 0) + a.amount;
+        fromAdvance.push({ inv: a.invoice, amount: a.amount, receiptNo: rc.receiptNo });
+      }
     const unpaidOnDay = i => Math.max(0, i.total - (paidOnDay[String(i._id)] || 0) - (creditedOnDay[String(i._id)] || 0));
     const creditInvoices = todayInvoices.filter(i => unpaidOnDay(i) > 0.009);
     const creditSales = creditInvoices.reduce((s, i) => s + unpaidOnDay(i), 0);
@@ -199,6 +209,9 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
             items: list.map(i => ({ ...invItem(i), balance: unpaidOnDay(i) })) });
       }
     const invNo = Object.fromEntries(todayInvoices.map(i => [String(i._id), i]));
+    if (fromAdvance.length)
+      debit({ type: 'receivable', label: `Bills Paid from Customer Advance — money received earlier (${fromAdvance.length})`, debit: fromAdvance.reduce((s, x) => s + x.amount, 0),
+        items: fromAdvance.map(x => { const i = invNo[String(x.inv)]; return { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} · ${x.receiptNo}`, amount: x.amount, balance: x.amount, invoiceId: i._id }; }) });
     const isToday = r => !!invNo[String(r.sourceId)];
     const recItem = r => ({ ref: r.reference || '—', name: invNo[String(r.sourceId)]?.customerName || r.description, amount: r.debit });
 
