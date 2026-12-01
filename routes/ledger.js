@@ -192,10 +192,10 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     // Bills paid from the customer's advance credit (Customers → Payment): no money moves, so no ledger row.
     // Not a credit sale; the money came in earlier (as an advance), so it is a debit line of its own below.
     const fromAdvance = [];
-    for (const rc of await CustomerReceipt.find({ kind: 'payment', paymentMode: 'advance', date: { $lte: dayEnd }, 'allocations.invoice': { $in: todayIds } }).select('date allocations receiptNo').lean())
+    for (const rc of await CustomerReceipt.find({ kind: 'payment', paymentMode: 'advance', date: { $lte: dayEnd }, 'allocations.invoice': { $in: todayIds } }).select('date allocations receiptNo customer').lean())
       for (const a of rc.allocations || []) if (a.kind === 'invoice' && a.invoice && invIds.has(String(a.invoice)) && a.amount > 0) {
         paidOnDay[String(a.invoice)] = (paidOnDay[String(a.invoice)] || 0) + a.amount;
-        fromAdvance.push({ inv: a.invoice, amount: a.amount, receiptNo: rc.receiptNo });
+        fromAdvance.push({ inv: a.invoice, amount: a.amount, receiptNo: rc.receiptNo, customer: String(rc.customer) });
       }
     const unpaidOnDay = i => Math.max(0, i.total - (paidOnDay[String(i._id)] || 0) - (creditedOnDay[String(i._id)] || 0));
     const creditInvoices = todayInvoices.filter(i => unpaidOnDay(i) > 0.009);
@@ -209,9 +209,29 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
             items: list.map(i => ({ ...invItem(i), balance: unpaidOnDay(i) })) });
       }
     const invNo = Object.fromEntries(todayInvoices.map(i => [String(i._id), i]));
-    if (fromAdvance.length)
-      debit({ type: 'receivable', label: `Bills Paid from Customer Advance — money received earlier (${fromAdvance.length})`, debit: fromAdvance.reduce((s, x) => s + x.amount, 0),
-        items: fromAdvance.map(x => { const i = invNo[String(x.inv)]; return { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} · ${x.receiptNo}`, amount: x.amount, balance: x.amount, invoiceId: i._id }; }) });
+    // An advance received TODAY and used on today's bills the same day is not an advance: it paid today's
+    // sales. That part comes off the advance lines (cash / transfer / cheque) and off the line below, and a
+    // transfer shows in Bank Deposits as today's sale. Today's advance is used first, then older credit.
+    const r2 = v => Math.round(v * 100) / 100;
+    const advInToday = fromAdvance.length ? await Ledger.find({ date: df, sourceType: 'receipt', narration: 'advance', debit: { $gt: 0 },
+      accountType: { $in: ['cash', 'bank', 'cheque'] } }).sort({ createdAt: 1 }).lean() : [];
+    const usedOf = {};   // advance ledger row → [{ amount, inv }] used on today's bills today
+    if (advInToday.length) {
+      const custOf = new Map((await CustomerReceipt.find({ _id: { $in: advInToday.map(r => r.sourceId) } }).select('customer').lean()).map(r => [String(r._id), String(r.customer)]));
+      const pool = {};
+      for (const r of advInToday) { const c = custOf.get(String(r.sourceId)); if (c) (pool[c] = pool[c] || []).push({ row: r, left: r.debit }); }
+      for (const x of fromAdvance) for (const p of pool[x.customer] || []) {
+        const take = r2(Math.min(x.amount, p.left)); if (take <= 0.004) continue;
+        p.left = r2(p.left - take); x.amount = r2(x.amount - take);
+        (usedOf[String(p.row._id)] = usedOf[String(p.row._id)] || []).push({ amount: take, inv: x.inv });
+      }
+    }
+    const usedOn = r => (usedOf[String(r._id)] || []).reduce((t, u) => t + u.amount, 0);
+    const advLeft = r => r2((r.debit || 0) - usedOn(r));   // what is still an advance of a row
+    const fromAdvanceOld = fromAdvance.filter(x => x.amount > 0.004);
+    if (fromAdvanceOld.length)
+      debit({ type: 'receivable', label: `Bills Paid from Customer Advance — money received earlier (${fromAdvanceOld.length})`, debit: fromAdvanceOld.reduce((s, x) => s + x.amount, 0),
+        items: fromAdvanceOld.map(x => { const i = invNo[String(x.inv)]; return { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} · ${x.receiptNo}`, amount: x.amount, balance: x.amount, invoiceId: i._id }; }) });
     const isToday = r => !!invNo[String(r.sourceId)];
     const recItem = r => ({ ref: r.reference || '—', name: invNo[String(r.sourceId)]?.customerName || r.description, amount: r.debit });
 
@@ -227,6 +247,9 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     const tot2 = list => list.reduce((s, i) => s + i.amount, 0);
     const bankIn = new Map();
     const toBank = (bank, kind, item) => { if (!bankIn.has(bank)) bankIn.set(bank, []); bankIn.get(bank).push({ ...item, name: `${kind} · ${item.name}` }); };
+    // the part of an advance transfer that paid today's bills: today's sale by transfer, by bill
+    const soldFromAdvance = r => { for (const u of usedOf[String(r._id)] || []) { const i = invNo[String(u.inv)];
+      toBank(r.account, 'Today\'s sale by transfer', { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} (advance ${r.reference || ''} paid today)`, amount: u.amount, invoiceId: i._id }); } };
     for (const r of receipts.filter(r => r.accountType === 'bank' && isToday(r)))
       toBank(r.account, 'Today\'s sale by transfer', { ...recItem(r), invoiceId: r.sourceId });
 
@@ -237,9 +260,10 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       $or: [{ sourceType: 'held', narration: 'held' }, { sourceType: 'receipt', narration: 'advance' }] }).lean())
       .filter(r => isOverpay(r) && (r.accountType === 'bank' || cashNames.includes(r.account)));
     if (overIn.length) {
-      const items = overIn.map(r => ({ ref: r.reference || '—', name: `${r.description.replace(/^Overpayment on \S+ — /, '')} · ${r.accountType === 'bank' ? 'transfer to ' + r.account : 'cash'}`, amount: r.debit }));
-      credit({ type: 'collection', label: `Overpayments on Bills — held for customer expenses / kept as advance (${items.length})`, credit: tot2(items), items });
-      overIn.forEach((r, k) => { if (r.accountType === 'bank') toBank(r.account, 'Overpayment by transfer', items[k]); });
+      const items = overIn.map(r => ({ ref: r.reference || '—', name: `${r.description.replace(/^Overpayment on \S+ — /, '')} · ${r.accountType === 'bank' ? 'transfer to ' + r.account : 'cash'}`, amount: advLeft(r) }));
+      const kept = items.filter(i => i.amount > 0.004);
+      if (kept.length) credit({ type: 'collection', label: `Overpayments on Bills — held for customer expenses / kept as advance (${kept.length})`, credit: tot2(kept), items: kept });
+      overIn.forEach((r, k) => { if (r.accountType === 'bank') { soldFromAdvance(r); if (items[k].amount > 0.004) toBank(r.account, 'Overpayment by transfer', items[k]); } });
     }
     // Held money paid out for the customer (cash, transfer or our cheque). A transfer / cheque didn't come
     // out of the till, so it is credited back on its own line and the cash in hand stays right.
@@ -260,9 +284,10 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
         $or: [{ sourceType: 'customer', narration: 'opening-payment' }, { sourceType: 'receipt', narration: { $in: ['advance', 'held'] } }] }).lean()).filter(r => !isOverpay(r)),
     ];
     if (otherBank.length) {
-      const items = otherBank.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit, invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined }));
-      credit({ type: 'collection', label: `Collected by Bank Transfer — earlier bills, opening balances, advances (${items.length})`, credit: items.reduce((s, i) => s + i.amount, 0), items });
-      otherBank.forEach((r, k) => toBank(r.account, 'Earlier bill / advance by transfer', items[k]));
+      const items = otherBank.map(r => ({ ref: r.reference || '—', name: r.description, amount: advLeft(r), invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined }));
+      const kept = items.filter(i => i.amount > 0.004);
+      if (kept.length) credit({ type: 'collection', label: `Collected by Bank Transfer — earlier bills, opening balances, advances (${kept.length})`, credit: tot2(kept), items: kept });
+      otherBank.forEach((r, k) => { soldFromAdvance(r); if (items[k].amount > 0.004) toBank(r.account, 'Earlier bill / advance by transfer', items[k]); });
     }
 
     // Cheques that left hand today: deposited (into that bank's Bank Deposits), or passed on / given back
@@ -278,10 +303,10 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       debit({ type: 'expense', label: `Cheques Passed On / Returned (${chqGone.length})`, debit: chqGone.reduce((s, i) => s + i.amount, 0), count: chqGone.length, items: chqGone });
     // Cheques that came into hand today for anything but today's bills (earlier bills, opening balances,
     // advances, other income) — today's bills paid by cheque are already in Sales
-    const chqInOther = chqToday.filter(r => (r.debit || 0) > 0 && !(r.sourceType === 'invoice' && isToday(r)));
+    const chqInOther = chqToday.filter(r => (r.debit || 0) > 0 && !(r.sourceType === 'invoice' && isToday(r)) && advLeft(r) > 0.004);
     if (chqInOther.length)
       credit({ type: 'collection', label: `Cheques Received — earlier bills, opening balances, advances, other (${chqInOther.length})`,
-        credit: chqInOther.reduce((s, r) => s + r.debit, 0), items: chqInOther.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit, invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined })) });
+        credit: chqInOther.reduce((s, r) => s + advLeft(r), 0), items: chqInOther.map(r => ({ ref: r.reference || '—', name: r.description, amount: advLeft(r), invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined })) });
 
     // (Today's sales paid by cheque stay in hand with the cash: nothing to take off here)
 
@@ -312,13 +337,13 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       debit({ type: 'expense', label: `Customers' Charges Paid Out / Held Money Returned (${heldOut.length})`, debit: heldOut.reduce((s, r) => s + r.credit, 0), count: heldOut.length,
         items: heldOut.map(r => ({ ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit })) });
     const rest = refundCash.filter(r => !isHeld(r) && !isOverpay(r));
-    const refOut = rest.filter(r => r.credit > 0), refIn = rest.filter(r => r.debit > 0);
+    const refOut = rest.filter(r => r.credit > 0), refIn = rest.filter(r => r.debit > 0 && advLeft(r) > 0.004);
     if (refOut.length)
       debit({ type: 'expense', label: `Refunds / Change Paid to Customers (${refOut.length})`, debit: refOut.reduce((s, r) => s + r.credit, 0), count: refOut.length,
         items: refOut.map(r => ({ ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit })) });
     if (refIn.length)
-      credit({ type: 'collection', label: `Customer Advances / Overpayments Received in Cash (${refIn.length})`, credit: refIn.reduce((s, r) => s + r.debit, 0),
-        items: refIn.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit })) });
+      credit({ type: 'collection', label: `Customer Advances / Overpayments Received in Cash (${refIn.length})`, credit: refIn.reduce((s, r) => s + advLeft(r), 0),
+        items: refIn.map(r => ({ ref: r.reference || '—', name: r.description, amount: advLeft(r) })) });
 
     // Cash that went between a till and a bank today: Cash Accounts → Transfer, and Banking → deposit /
     // withdrawal with a cash account. Deposits are one debit line per bank (with the total), withdrawals
