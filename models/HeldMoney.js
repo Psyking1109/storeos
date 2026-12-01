@@ -24,7 +24,8 @@ const payoutSchema = new mongoose.Schema({
 const heldMoneySchema = new mongoose.Schema({
   heldNo:       { type: String, required: true, unique: true },   // HOLD-0001
   invoice:      { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
-  invoiceNo:    { type: String, default: '' },
+  invoiceNo:    { type: String, default: '' },   // the bill — or the bank money (BREC-0001) it was linked from
+  bankReceipt:  { type: mongoose.Schema.Types.ObjectId, ref: 'BankReceipt' },
   customer:     { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
   customerName: { type: String, default: '' },
   date:         { type: Date, required: true },

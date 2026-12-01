@@ -10,6 +10,7 @@ const CashTransfer = require('../models/CashTransfer');
 const BankTx       = require('../models/BankTx');
 const InvoiceType  = require('../models/InvoiceType');
 const CustomerReceipt = require('../models/CustomerReceipt');
+const BankReceipt = require('../models/BankReceipt');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const { postJournal, LEGACY_MONEY } = require('../utils/journal');
 
@@ -197,6 +198,15 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
         paidOnDay[String(a.invoice)] = (paidOnDay[String(a.invoice)] || 0) + a.amount;
         fromAdvance.push({ inv: a.invoice, amount: a.amount, receiptNo: rc.receiptNo, customer: String(rc.customer) });
       }
+    // Bills paid from bank money recorded to link later (Banking → To link): no new money on the link either.
+    // Money that came in today → today's sale by transfer (below); money from an earlier day → a debit line.
+    const bankUsedToday = {}, fromBankEarlier = [];
+    for (const rc of await BankReceipt.find({ 'links.invoice': { $in: todayIds } }).lean())
+      for (const l of rc.links || []) if (l.kind === 'invoice' && invIds.has(String(l.invoice)) && new Date(l.date) <= dayEnd && l.amount > 0) {
+        paidOnDay[String(l.invoice)] = (paidOnDay[String(l.invoice)] || 0) + l.amount;
+        if (new Date(rc.date) >= dayStart) (bankUsedToday[String(rc._id)] = bankUsedToday[String(rc._id)] || []).push({ amount: l.amount, inv: l.invoice });
+        else fromBankEarlier.push({ inv: l.invoice, amount: l.amount, receiptNo: rc.receiptNo, bankName: rc.bankName });
+      }
     const unpaidOnDay = i => Math.max(0, i.total - (paidOnDay[String(i._id)] || 0) - (creditedOnDay[String(i._id)] || 0));
     const creditInvoices = todayInvoices.filter(i => unpaidOnDay(i) > 0.009);
     const creditSales = creditInvoices.reduce((s, i) => s + unpaidOnDay(i), 0);
@@ -232,6 +242,9 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     if (fromAdvanceOld.length)
       debit({ type: 'receivable', label: `Bills Paid from Customer Advance — money received earlier (${fromAdvanceOld.length})`, debit: fromAdvanceOld.reduce((s, x) => s + x.amount, 0),
         items: fromAdvanceOld.map(x => { const i = invNo[String(x.inv)]; return { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} · ${x.receiptNo}`, amount: x.amount, balance: x.amount, invoiceId: i._id }; }) });
+    if (fromBankEarlier.length)
+      debit({ type: 'receivable', label: `Bills Paid from Bank Money Received Earlier (${fromBankEarlier.length})`, debit: fromBankEarlier.reduce((s, x) => s + x.amount, 0),
+        items: fromBankEarlier.map(x => { const i = invNo[String(x.inv)]; return { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} · ${x.receiptNo} (${x.bankName})`, amount: x.amount, balance: x.amount, invoiceId: i._id }; }) });
     const isToday = r => !!invNo[String(r.sourceId)];
     const recItem = r => ({ ref: r.reference || '—', name: invNo[String(r.sourceId)]?.customerName || r.description, amount: r.debit });
 
@@ -275,6 +288,33 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       const notTill = heldOutRows.map((r, k) => [r, items[k]]).filter(([r]) => !(r.accountType === 'cash' && cashNames.includes(r.account))).map(([, i]) => i);
       if (notTill.length)
         credit({ type: 'collection', label: `Customer Expenses Paid by Transfer / Cheque — not from the till (${notTill.length})`, credit: tot2(notTill), items: notTill });
+    }
+
+    // Money into a bank today to link to bills later. The part already linked to today's bills is today's sale.
+    const bankMoneyIn = await Ledger.find({ date: df, sourceType: 'bankrcpt', narration: 'in', accountType: 'bank', debit: { $gt: 0 } }).lean();
+    const money = v => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const brecToday = new Map((bankMoneyIn.length ? await BankReceipt.find({ _id: { $in: bankMoneyIn.map(r => r.sourceId) } }).lean() : []).map(x => [String(x._id), x]));
+    if (bankMoneyIn.length) {
+      const items = [];
+      for (const r of bankMoneyIn) {
+        let left = r.debit;
+        for (const u of bankUsedToday[String(r.sourceId)] || []) {
+          const i = invNo[String(u.inv)]; left -= u.amount;
+          toBank(r.account, 'Today\'s sale by transfer', { ref: i.invoiceNo, name: `${i.customerName || 'Walk-in'} (bank money ${r.reference} linked today)`, amount: u.amount, invoiceId: i._id });
+        }
+        left = Math.round(left * 100) / 100;
+        if (left > 0.004) {
+          // what the rest went to so far: earlier bills / a customer expense, and what is still to link
+          const rc = brecToday.get(String(r.sourceId));
+          const other = (rc ? rc.links : []).filter(l => !(l.kind === 'invoice' && invIds.has(String(l.invoice))) && new Date(l.date) <= dayEnd)
+            .map(l => l.kind === 'invoice' ? `${l.invoiceNo} ${money(l.amount)}` : `${l.purpose} ${money(l.amount)}`);
+          const toLink = Math.round((left - (rc ? rc.links : []).filter(l => !(l.kind === 'invoice' && invIds.has(String(l.invoice))) && new Date(l.date) <= dayEnd).reduce((t, l) => t + l.amount, 0)) * 100) / 100;
+          const who = r.description.replace(/^Money in to link later — /, '').replace(/ \(BREC-\d+\)$/, '');
+          const it = { ref: r.reference || '—', name: `${who}${other.length ? ' · linked to ' + other.join(', ') : ''}${toLink > 0.004 ? ' · ' + money(toLink) + ' to link later' : ''}`, amount: left };
+          items.push(it); toBank(r.account, 'Bank money in', it);
+        }
+      }
+      if (items.length) credit({ type: 'collection', label: `Bank Money Received — not a bill of today: earlier bills, expenses, to link later (${items.length})`, credit: tot2(items), items });
     }
 
     // Customer money received by transfer today for anything but today's bills

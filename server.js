@@ -87,6 +87,7 @@ app.use('/api/held-money',      requireAuth, requirePermission('expenses'),     
 app.use('/api/purchases',       requireAuth, requirePermission('purchases'),      require('./routes/purchases'));
 app.use('/api/suppliers',       requireAuth, requirePermission('suppliers'),      require('./routes/suppliers'));
 app.use('/api/banking',         requireAuth, requirePermission('banking'),        require('./routes/banking'));
+app.use('/api/bank-receipts',   requireAuth, requirePermission('banking'),        require('./routes/bankreceipts'));
 app.use('/api/cheques',         requireAuth, requirePermission('cheques'),        require('./routes/cheques'));
 app.use('/api/ledger',          requireAuth, require('./routes/ledger'));            // per-route checks
 app.use('/api/ledger-accounts',   requireAuth, require('./routes/ledgeraccounts'));  // per-route checks

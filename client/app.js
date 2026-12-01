@@ -1080,7 +1080,7 @@ watch(pg,async p=>{
   if(p==='sup'){loadSupps();loadBrands();}
   if(p==='cash'){loadCas();loadXfers();loadBaccs();}
   if(p==='exp'){loadExps();loadHelds();loadExpCats();loadCas();loadBaccs();}
-  if(p==='bank'){loadBaccs();loadBTxs();}
+  if(p==='bank'){loadBaccs();loadBTxs();loadBrecs();}
   if(p==='chq'){loadChqs();loadBaccs();}
   if(p==='led'){loadLed();api('GET','/ledger/accounts-list').then(r=>ledAccList.value=r).catch(()=>{});}
   if(p==='drpt')loadRpt();
@@ -1346,6 +1346,39 @@ const invFirstPart=computed(()=>Math.round((n(nInv.value.paid)-(nInv.value.extra
 // Goods on the bill: all handed over now, all later (Undelivered), or part now (per line)
 // (Part now: a line left empty is handed over in full)
 function setInvDelivery(mode){nInv.value.delivery=mode;}
+// ── Money in a bank to link to bills later (Banking → "+ Money to link", "To link") ──
+const brecs=ref([]),brecAll=ref(false),mBrec=ref(false),brecF=ref({}),mBrecLink=ref(false),brl=ref({r:{},bills:[],res:[],q:''});
+const brecOpen=computed(()=>brecs.value.filter(r=>n(r.left)>0.004));
+async function loadBrecs(){try{brecs.value=await api('GET','/bank-receipts');}catch(e){brecs.value=[];}}
+function openBrec(a){brecF.value={bankAccount:a._id,bankName:a.name,date:today,amount:'',from:'',reference:'',note:''};mErr.value='';mBrec.value=true;}
+async function saveBrec(){const x=brecF.value;
+  if(!(n(x.amount)>0)){mErr.value='Enter the amount received';return;}
+  if(!String(x.from||'').trim()){mErr.value='Enter who paid it';return;}
+  saving.value=true;mErr.value='';
+  try{await api('POST','/bank-receipts',x);mBrec.value=false;loadBaccs();loadBrecs();btab.value='link';}catch(e){mErr.value=e.message;}
+  saving.value=false;}
+function openBrecLink(r){brl.value={r,date:today,q:'',res:[],bills:[],exAmount:'',exPurpose:'',exName:''};mErr.value='';mBrecLink.value=true;}
+const brlTotal=computed(()=>Math.round(((brl.value.bills||[]).reduce((t,b)=>t+n(b.amount),0)+n(brl.value.exAmount))*100)/100);
+let _brlT=null;
+function srchBrlInvs(){clearTimeout(_brlT);const q=brl.value.q.trim();if(!q){brl.value.res=[];return;}
+  _brlT=setTimeout(async()=>{try{const list=await api('GET','/invoices?type=invoice&search='+encodeURIComponent(q));
+    brl.value.res=(list||[]).filter(i=>i.type==='invoice'&&n(i.balance)>0.004&&!brl.value.bills.some(b=>b.invoice===i._id)).slice(0,15);}catch(e){}},200);}
+function addBrlInv(i){const left=Math.max(0,n(brl.value.r.left)-brlTotal.value);
+  brl.value.bills.push({invoice:i._id,invoiceNo:i.invoiceNo,customerName:i.customerName,balance:n(i.balance),amount:Math.round(Math.min(n(i.balance),left)*100)/100});
+  brl.value.res=brl.value.res.filter(x=>x._id!==i._id);}
+async function saveBrecLink(){const x=brl.value;
+  if(brlTotal.value>n(x.r.left)+0.004){mErr.value='Only '+f(x.r.left)+' is left to link';return;}
+  for(const b of x.bills)if(n(b.amount)>b.balance+0.004){mErr.value=b.invoiceNo+' owes only '+f(b.balance);return;}
+  if(n(x.exAmount)>0&&!String(x.exPurpose||'').trim()){mErr.value='Enter what the customer expense is for';return;}
+  const body={date:x.date,bills:x.bills.filter(b=>n(b.amount)>0).map(b=>({invoice:b.invoice,amount:n(b.amount)}))};
+  if(n(x.exAmount)>0)body.expense={amount:n(x.exAmount),purpose:x.exPurpose,customerName:x.exName};
+  saving.value=true;mErr.value='';
+  try{await api('POST','/bank-receipts/'+x.r._id+'/links',body);mBrecLink.value=false;loadBrecs();}catch(e){mErr.value=e.message;}
+  saving.value=false;}
+async function delBrecLink(r,l){if(!confirm('Undo this link of '+f(l.amount)+'? '+(l.kind==='invoice'?l.invoiceNo+' will owe it again.':'The customer expense money goes.')))return;
+  try{await api('DELETE','/bank-receipts/'+r._id+'/links/'+l._id);loadBrecs();}catch(e){alert(e.message);}}
+async function delBrec(r){if(!confirm('Delete '+r.receiptNo+' ('+f(r.amount)+' from '+r.from+')? It comes off '+r.bankName+'.'))return;
+  try{await api('DELETE','/bank-receipts/'+r._id);loadBrecs();loadBaccs();}catch(e){alert(e.message);}}
 // ── Customer money held for expenses (Expenses page): the extra paid on a bill, paid out later ──
 const helds=ref([]),heldAll=ref(false),mHeldPay=ref(false),heldPay=ref({h:{}});
 async function loadHelds(){try{helds.value=await api('GET','/held-money');}catch(e){helds.value=[];}}
@@ -2308,7 +2341,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

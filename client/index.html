@@ -749,12 +749,12 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <label style="font-size:12px;color:var(--tx2);display:flex;gap:6px;align-items:center"><input type="checkbox" v-model="heldAll"/> Show paid-out too</label>
       </div>
       <div class="tw"><table>
-        <thead><tr><th>Date</th><th>From bill</th><th>Customer</th><th>For</th><th style="text-align:right">Received</th><th style="text-align:right">Paid out</th><th style="text-align:right">Still held</th><th></th></tr></thead>
+        <thead><tr><th>Date</th><th>From</th><th>Customer</th><th>For</th><th style="text-align:right">Received</th><th style="text-align:right">Paid out</th><th style="text-align:right">Still held</th><th></th></tr></thead>
         <tbody>
           <template v-for="h in helds.filter(h=>heldAll||n(h.remaining)>0.004)" :key="h._id">
             <tr>
               <td class="mn cm" style="font-size:12px">{{fd(h.date)}}</td>
-              <td><a href="#" class="mn ca" @click.prevent="openRptInvoice({invoiceId:h.invoice})">{{h.invoiceNo}}</a></td>
+              <td><a v-if="h.invoice" href="#" class="mn ca" @click.prevent="openRptInvoice({invoiceId:h.invoice})">{{h.invoiceNo}}</a><span v-else class="mn" title="Bank money linked to this expense">{{h.invoiceNo}}</span></td>
               <td>{{h.customerName}}</td>
               <td>{{h.purpose}}<div style="font-size:11px;color:var(--tx3)">in by {{h.received.map(r=>r.paymentMode==='bank'?'transfer to '+r.accountName:'cash ('+r.accountName+')').join(', ')}}</div></td>
               <td style="text-align:right" class="mn">{{f(h.amount)}}</td>
@@ -800,6 +800,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
     <div class="tba">
       <button class="btn btn-o" :class="btab==='accounts'?'btn-p':''" @click="btab='accounts'">Accounts</button>
       <button class="btn btn-o" :class="btab==='txns'?'btn-p':''" @click="btab='txns'">Transactions</button>
+      <button class="btn btn-o" :class="btab==='link'?'btn-p':''" @click="btab='link';loadBrecs()">To link<span v-if="brecOpen.length" class="badge bpend" style="margin-left:5px">{{brecOpen.length}}</span></button>
       <button class="btn btn-p" @click="btab==='accounts'?openBAcc():openBTx()">+ {{btab==='accounts'?'New Account':'New Transaction'}}</button>
     </div>
   </div>
@@ -820,10 +821,43 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.holds)}}</div><div style="font-size:10px;color:var(--tx3)">Total holds</div></div>
             <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.unclearedCheques)}}</div><div style="font-size:10px;color:var(--tx3)">Total unrealized cheques</div></div>
           </div>
-          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" @click="openBankInOut(a,'deposit')" title="Money in (a deposit from cash, income…)">+ In</button><button class="btn btn-d btn-sm" @click="openBankInOut(a,'withdrawal')" title="Money out (an expense, charges, cash drawn…)">− Out</button><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
+          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" @click="openBankInOut(a,'deposit')" title="Money in (a deposit from cash, income…)">+ In</button><button class="btn btn-g btn-sm" @click="openBrec(a)" title="A customer paid into the bank before there is a bill: link it to bills / a customer expense later">+ Money to link</button><button class="btn btn-d btn-sm" @click="openBankInOut(a,'withdrawal')" title="Money out (an expense, charges, cash drawn…)">− Out</button><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
         </div>
         <div v-if="!baccs.length" class="sc b" style="cursor:pointer" @click="openBAcc()"><div style="font-size:28px;margin-bottom:8px">🏦</div><div style="color:var(--tx2)">Add first bank account</div></div>
       </div>
+    </template>
+    <!-- Money in to link later: customer money in a bank before there is a bill -->
+    <template v-if="btab==='link'">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+        <div style="font-size:12px;color:var(--tx3);flex:1;min-width:240px">Money customers paid into the bank before there was a bill. Link it to bills (one or more, any customer) or a customer expense when you know what it is for. Still to link: <strong class="mn ca">{{f(brecOpen.reduce((t,r)=>t+n(r.left),0))}}</strong></div>
+        <label style="font-size:12px;color:var(--tx2);display:flex;gap:6px;align-items:center"><input type="checkbox" v-model="brecAll"/> Show fully linked too</label>
+      </div>
+      <div class="card"><div class="tw"><table>
+        <thead><tr><th>Date</th><th>No.</th><th>Bank</th><th>Paid by</th><th style="text-align:right">Amount</th><th style="text-align:right">Linked</th><th style="text-align:right">Left</th><th></th></tr></thead>
+        <tbody>
+          <template v-for="r in brecs.filter(r=>brecAll||n(r.left)>0.004)" :key="r._id">
+            <tr>
+              <td class="mn cm" style="font-size:12px">{{fd(r.date)}}</td>
+              <td class="mn">{{r.receiptNo}}</td>
+              <td>{{r.bankName}}</td>
+              <td>{{r.from}}<div v-if="r.reference||r.note" style="font-size:11px;color:var(--tx3)">{{[r.reference,r.note].filter(Boolean).join(' · ')}}</div></td>
+              <td style="text-align:right" class="mn">{{f(r.amount)}}</td>
+              <td style="text-align:right" class="mn">{{f(r.linked)}}</td>
+              <td style="text-align:right;font-weight:700" class="mn" :class="n(r.left)>0.004?'ca':'cm'">{{f(r.left)}}</td>
+              <td style="white-space:nowrap"><button v-if="n(r.left)>0.004" class="btn btn-p btn-sm" @click="openBrecLink(r)">Link</button>
+                <button v-if="perm('canDeleteRecords')&&!r.links.length" class="btn btn-d btn-sm" @click="delBrec(r)">Del</button></td>
+            </tr>
+            <tr v-for="l in r.links" :key="l._id" style="font-size:12px;color:var(--tx2)">
+              <td class="mn" style="padding-left:18px">↳ {{fd(l.date)}}</td>
+              <td colspan="3"><template v-if="l.kind==='invoice'">Bill <a href="#" class="mn ca" @click.prevent="openRptInvoice({invoiceId:l.invoice})">{{l.invoiceNo}}</a> · {{l.customerName}}</template>
+                <template v-else>Customer expense: {{l.purpose}} · {{l.customerName}} <span style="color:var(--tx3)">(Expenses → Customer money held)</span></template></td>
+              <td></td><td style="text-align:right" class="mn">{{f(l.amount)}}</td><td></td>
+              <td><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delBrecLink(r,l)">Undo</button></td>
+            </tr>
+          </template>
+          <tr v-if="!brecs.filter(r=>brecAll||n(r.left)>0.004).length"><td colspan="8" class="emp"><div class="eic">🔗</div><div>Nothing to link. Use "+ Money to link" on a bank account when a customer pays in before there is a bill.</div></td></tr>
+        </tbody>
+      </table></div></div>
     </template>
     <template v-if="btab==='txns'">
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
@@ -3402,6 +3436,56 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <button class="btn btn-b" @click="showLivePreview=true;printInv={...nInv};printTpl='tax_lk';mPrintInv=true" title="Open live preview of this invoice">🔍 Preview</button>
       <button class="btn btn-p" @click="saveInv" :disabled="saving||!nInv.items.length">{{saving?'Saving...':(nInv.type==='proforma'?'Create Proforma':'Create Invoice')}}</button>
     </div>
+  </div>
+</div>
+
+<!-- MONEY IN TO LINK LATER (Banking) -->
+<div class="mo" v-if="mBrec" @click.self="mBrec=false">
+  <div class="md" style="max-width:520px">
+    <div class="mh"><h3>Money in to link later — {{brecF.bankName}}</h3><button class="xbtn" @click="mBrec=false">✕</button></div>
+    <div class="mb">
+      <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">A customer paid into the bank before there is a bill. No customer account needed. Link it to bills or a customer expense later (Banking → To link).</div>
+      <div v-if="mErr" class="al al-d" style="margin-bottom:10px">{{mErr}}</div>
+      <div class="fr">
+        <div class="fl"><label>Date</label><input v-model="brecF.date" type="date" class="fc"/></div>
+        <div class="fl"><label>Amount *</label><input v-model="brecF.amount" type="number" step="0.01" class="fc"/></div>
+      </div>
+      <div class="fl"><label>Paid by *</label><input v-model="brecF.from" class="fc" placeholder="Name, or what the bank statement says"/></div>
+      <div class="fr">
+        <div class="fl"><label>Reference</label><input v-model="brecF.reference" class="fc" placeholder="Slip / transfer ref."/></div>
+        <div class="fl"><label>Note</label><input v-model="brecF.note" class="fc"/></div>
+      </div>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="mBrec=false">Cancel</button><button class="btn btn-p" @click="saveBrec" :disabled="saving">Save</button></div>
+  </div>
+</div>
+<!-- LINK BANK MONEY TO BILLS / A CUSTOMER EXPENSE -->
+<div class="mo" v-if="mBrecLink" @click.self="mBrecLink=false">
+  <div class="md" style="max-width:640px">
+    <div class="mh"><h3>Link {{brl.r.receiptNo}} — {{brl.r.from}}</h3><button class="xbtn" @click="mBrecLink=false">✕</button></div>
+    <div class="mb">
+      <div class="al al-i" style="margin-bottom:12px;font-size:13px">{{f(brl.r.amount)}} into {{brl.r.bankName}} on {{fd(brl.r.date)}} · left to link <strong class="mn ca">{{f(brl.r.left)}}</strong> · this link <strong class="mn">{{f(brlTotal)}}</strong></div>
+      <div v-if="mErr" class="al al-d" style="margin-bottom:10px">{{mErr}}</div>
+      <div class="fr"><div class="fl"><label>Date of the link</label><input v-model="brl.date" type="date" class="fc"/></div><div class="fl"></div></div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:6px 0">Bills</div>
+      <input v-model="brl.q" @input="srchBrlInvs" class="fc" placeholder="Search unpaid bills by number or customer…" style="margin-bottom:6px"/>
+      <div v-if="brl.res.length" style="max-height:170px;overflow:auto;border:1px solid var(--brd);border-radius:var(--r);margin-bottom:8px">
+        <div v-for="i in brl.res" :key="i._id" class="brl-res" @click="addBrlInv(i)" style="padding:6px 10px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--brd);font-size:13px">
+          <span><span class="mn ca">{{i.invoiceNo}}</span> · {{i.customerName}} <span style="color:var(--tx3);font-size:11px">{{fd(i.date)}}</span></span><span class="mn">owes {{f(i.balance)}}</span></div>
+      </div>
+      <div v-for="(b,k) in brl.bills" :key="b.invoice" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+        <span style="flex:1;font-size:13px"><span class="mn ca">{{b.invoiceNo}}</span> · {{b.customerName}} <span style="color:var(--tx3);font-size:11px">owes {{f(b.balance)}}</span></span>
+        <input v-model="b.amount" type="number" step="0.01" class="fc" style="width:130px"/>
+        <button class="btn btn-d btn-sm" @click="brl.bills.splice(k,1)">✕</button>
+      </div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:12px 0 6px">Customer expense (transport, labour…)</div>
+      <div class="fr">
+        <div class="fl"><label>Amount</label><input v-model="brl.exAmount" type="number" step="0.01" class="fc" placeholder="0.00"/></div>
+        <div class="fl"><label>What for</label><input v-model="brl.exPurpose" class="fc" placeholder="e.g. Transport" list="overpayPurposes"/></div>
+        <div class="fl"><label>Customer</label><input v-model="brl.exName" class="fc" :placeholder="brl.r.from"/></div>
+      </div>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="mBrecLink=false">Cancel</button><button class="btn btn-p" @click="saveBrecLink" :disabled="saving||!(brlTotal>0)">Link {{f(brlTotal)}}</button></div>
   </div>
 </div>
 
