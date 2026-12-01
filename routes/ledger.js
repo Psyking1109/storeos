@@ -302,11 +302,8 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     for (const [bank, list] of withdrawals)
       credit({ type: 'transfer_in', label: `Cash Withdrawn from Bank — ${bank} (${list.length})`, credit: tot(list), items: list });
 
-    // Cash transfers IN today from another till
-    for (const t of transfersToday) {
-      if (t.toType === 'cash' && t.fromType === 'cash')
-        credit({ type: 'transfer_in', label: `Transfer In — ${t.fromAccountName} → ${t.toAccountName}`, credit: t.amount });
-    }
+    // (Transfers between two of our own tills are left out: the report covers all tills together, so they
+    // change nothing — one till goes down, the other up by the same amount)
 
     // Expenses paid in cash — grouped by expense account (bank/cheque expenses never touched the till)
     const todayExpFull = await Expense.find({ date: df, paymentMethod: 'cash' }).sort({ amount: -1 });
@@ -335,7 +332,12 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     const isCashLeg = je => (je.accountType === 'cash' && cashNames.includes(je.account)) ||
       (LEGACY_MONEY.test(je.account) && je.account.startsWith('Cash - ') && cashNames.includes(je.account.slice(7)));
     const journalByAccount = {};
+    // A journal between two of our own tills changes nothing in hand (both legs are tills): left out
+    const tillToTill = leg => journalEntries.some(o => o !== leg && isCashLeg(o) && (leg.sourceId
+      ? String(o.sourceId) === String(leg.sourceId)
+      : !o.sourceId && o.description === leg.description && (leg.debit ? o.credit : o.debit) === (leg.debit || leg.credit)));
     for (const leg of journalEntries.filter(isCashLeg)) {
+      if (tillToTill(leg)) continue;
       const amt = leg.debit || leg.credit;
       const other = journalEntries.find(o => o !== leg && !isCashLeg(o) && !LEGACY_MONEY.test(o.account) && (leg.sourceId
         ? String(o.sourceId) === String(leg.sourceId)
@@ -372,14 +374,6 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     for (const [bank, list] of deposits) for (const it of list) toBank(bank, 'Cash from till', it);
     for (const [bank, list] of [...bankIn.entries()].sort((a, b) => a[0].localeCompare(b[0])))
       debit({ type: 'bank_deposit', label: `Bank Deposits — ${bank} (${list.length})`, debit: tot(list), count: list.length, items: list });
-
-    // Cash transfers OUT today to another till (Debit)
-    for (const t of transfersToday) {
-      if (t.fromType === 'cash' && t.toType === 'cash') {
-        rows.push({ type: 'transfer_out', label: `Transfer Out — ${t.fromAccountName} → ${t.toAccountName}`, debit: t.amount, credit: null });
-        totalDebit += t.amount;
-      }
-    }
 
     const undepositedCheques = await Cheque.find({ direction: 'received', status: { $in: ['pending'] } });
     const undepositedTotal = undepositedCheques.reduce((s,c) => s + c.amount, 0);
