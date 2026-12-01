@@ -169,13 +169,10 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     // By the type itself: bills saved before the type's name was stored on them still go to their type.
     const typeIds = [...new Set(todayInvoices.filter(i => i.invoiceType).map(i => String(i.invoiceType)))];
     const typeNames = new Map((await InvoiceType.find({ _id: { $in: typeIds } }).select('name').lean()).map(t => [String(t._id), t.name]));
-    const byType = new Map();
-    for (const i of todayInvoices) {
-      const name = (i.invoiceType && typeNames.get(String(i.invoiceType))) || i.invoiceTypeName || 'Standard';
-      if (!byType.has(name)) byType.set(name, []);
-      byType.get(name).push(i);
-    }
-    for (const [name, list] of [...byType.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const typeOf = i => (i.invoiceType && typeNames.get(String(i.invoiceType))) || i.invoiceTypeName || 'Standard';
+    const groupByType = list => { const m = new Map(); for (const i of list) { const n = typeOf(i); if (!m.has(n)) m.set(n, []); m.get(n).push(i); }
+      return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])); };
+    for (const [name, list] of groupByType(todayInvoices)) {
       const total = list.reduce((s, i) => s + i.total, 0);
       if (total > 0)
         credit({ type: 'sales', label: `Sales — ${name} (${list.length} invoice${list.length === 1 ? '' : 's'})`, credit: total, invoiceType: name, items: list.map(invItem) });
@@ -193,9 +190,14 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     const unpaidOnDay = i => Math.max(0, i.total - (paidOnDay[String(i._id)] || 0) - (creditedOnDay[String(i._id)] || 0));
     const creditInvoices = todayInvoices.filter(i => unpaidOnDay(i) > 0.009);
     const creditSales = creditInvoices.reduce((s, i) => s + unpaidOnDay(i), 0);
+    // Credit sales (not yet received) split by invoice type, like the sales
     if (creditSales > 0)
-      debit({ type: 'receivable', label: `Credit Sales — Not Yet Received (${creditInvoices.length})`, debit: creditSales,
-        items: creditInvoices.map(i => ({ ...invItem(i), balance: unpaidOnDay(i) })) });
+      for (const [name, list] of groupByType(creditInvoices)) {
+        const owed = list.reduce((s, i) => s + unpaidOnDay(i), 0);
+        if (owed > 0.009)
+          debit({ type: 'receivable', label: `Credit Sales — ${name} — Not Yet Received (${list.length})`, debit: owed, invoiceType: name,
+            items: list.map(i => ({ ...invItem(i), balance: unpaidOnDay(i) })) });
+      }
     const invNo = Object.fromEntries(todayInvoices.map(i => [String(i._id), i]));
     const isToday = r => !!invNo[String(r.sourceId)];
     const recItem = r => ({ ref: r.reference || '—', name: invNo[String(r.sourceId)]?.customerName || r.description, amount: r.debit });
@@ -386,9 +388,14 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     // Cash in hand at the end of the chosen day, per the cash accounts
     const cashInHand = totalClosing;
 
+    // Sales last (just before the totals), so the day's other money is read first: the sales by type,
+    // then the part of them not yet received (credit sales by type)
+    const isSales = r => r.type === 'sales', isCreditSales = r => r.type === 'receivable';
+    const ordered = [...rows.filter(r => !isSales(r) && !isCreditSales(r)), ...rows.filter(isSales), ...rows.filter(isCreditSales)];
+
     res.json({
       date,
-      rows,
+      rows: ordered,
       totalDebit,
       totalCredit,
       cashInHand,
