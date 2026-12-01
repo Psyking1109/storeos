@@ -1077,7 +1077,7 @@ watch(pg,async p=>{
   if(p==='cust')loadCusts();
   if(p==='sup'){loadSupps();loadBrands();}
   if(p==='cash'){loadCas();loadXfers();loadBaccs();}
-  if(p==='exp'){loadExps();loadExpCats();loadCas();loadBaccs();}
+  if(p==='exp'){loadExps();loadHelds();loadExpCats();loadCas();loadBaccs();}
   if(p==='bank'){loadBaccs();loadBTxs();}
   if(p==='chq'){loadChqs();loadBaccs();}
   if(p==='led'){loadLed();api('GET','/ledger/accounts-list').then(r=>ledAccList.value=r).catch(()=>{});}
@@ -1228,7 +1228,7 @@ function applyInvTaxesToItem(item){
   item.taxLines=lines;
 }
 function applyInvTaxes(){for(const item of nInv.value.items||[])applyInvTaxesToItem(item);calcInv();}
-function toggleTaxInvoice(){nInv.value.taxInvoice=!nInv.value.taxInvoice;applyInvTaxes();}
+function toggleTaxInvoice(){nInv.value.taxInvoice=!nInv.value.taxInvoice;nInv.value.typeMadeTaxInvoice=false;applyInvTaxes();}
 // Invoice type picked: its number preview, and its tax settings
 function onInvTypeChange(){previewInvNo();applyInvTypeTaxConfig(nInv.value.invoiceType);}
 
@@ -1344,13 +1344,46 @@ const invFirstPart=computed(()=>Math.round((n(nInv.value.paid)-(nInv.value.extra
 // Goods on the bill: all handed over now, all later (Undelivered), or part now (per line)
 // (Part now: a line left empty is handed over in full)
 function setInvDelivery(mode){nInv.value.delivery=mode;}
-async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}
+// ── Customer money held for expenses (Expenses page): the extra paid on a bill, paid out later ──
+const helds=ref([]),heldAll=ref(false),mHeldPay=ref(false),heldPay=ref({h:{}});
+async function loadHelds(){try{helds.value=await api('GET','/held-money');}catch(e){helds.value=[];}}
+function openHeldPay(h){heldPay.value={h,date:today,amount:n(h.remaining),paymentMode:'cash',cashAccount:(cas.value[0]||{})._id||'',bankAccount:'',chequeNo:'',chequeDate:'',paidTo:'',note:''};mErr.value='';mHeldPay.value=true;}
+async function saveHeldPay(){
+  const x=heldPay.value;
+  if(!(n(x.amount)>0)){mErr.value='Enter the amount';return;}
+  if(n(x.amount)>n(x.h.remaining)+0.004){mErr.value='Only '+f(x.h.remaining)+' is still held';return;}
+  const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'out');if(pe){mErr.value=pe;return;}
+  const {h,...body}=x;saving.value=true;mErr.value='';
+  try{await api('POST','/held-money/'+h._id+'/payouts',body);mHeldPay.value=false;loadHelds();loadCas();loadBaccs();}catch(e){mErr.value=e.message;}
+  saving.value=false;
+}
+async function delHeldPay(h,p){if(!confirm('Undo this pay-out of '+f(p.amount)+'? The money is held again.'))return;
+  try{await api('DELETE','/held-money/'+h._id+'/payouts/'+p._id);loadHelds();loadCas();loadBaccs();}catch(e){alert(e.message);}}
+// Paid more than the bill on a new invoice: the extra is kept as the customer's advance or held for another
+// expense of theirs (utils/heldMoney.js). It comes out of the cash / transfer parts, never a cheque.
+const mOverpay=ref(false),overpay=ref({use:'held',purpose:'',amount:0}),overpayErr=ref('');
+const invOverpaid=computed(()=>Math.max(0,Math.round((n(nInv.value.paid)-n(nInv.value.total))*100)/100));
+function confirmOverpay(){
+  const o=overpay.value;overpayErr.value='';
+  if(o.use==='advance'&&!nInv.value.customer){overpayErr.value='Pick the customer first';return;}
+  if(o.use==='held'&&!String(o.purpose||'').trim()){overpayErr.value='Enter what it is for (transport, labour…)';return;}
+  mOverpay.value=false;saveInv({use:o.use,purpose:String(o.purpose||'').trim()});
+}
+async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}
+  if(ov&&ov.type)ov=null;   // called from a click (the event), not from the popup
   const extras=nInv.value.type==='invoice'?(nInv.value.extraPays||[]):[];
   if(extras.length){
     if(!(invFirstPart.value>0)){mErr.value='The first payment ('+nInv.value.paymentMode+') must be more than 0: Payment Received is the total of all parts';return;}
     for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of payment part '+(i+2);return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){mErr.value='Part '+(i+2)+': '+pe;return;}}
   }
   if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=(extras.length?'Part 1: ':'')+pe;return;}}
+  if(nInv.value.type==='invoice'&&invOverpaid.value>0&&!ov){
+    // the extra must come out of cash / transfer parts (a cheque can't be split)
+    const all=[{paymentMode:nInv.value.paymentMode,amount:extras.length?invFirstPart.value:n(nInv.value.paid)},...extras];
+    const splittable=all.filter(x=>x.paymentMode==='cash'||x.paymentMode==='bank').reduce((t,x)=>t+n(x.amount),0);
+    if(splittable<invOverpaid.value-0.004){mErr.value='The extra '+f(invOverpaid.value)+' has to come from the cash or transfer part of the payment: a cheque can\'t be split between the bill and something else.';return;}
+    overpay.value={use:nInv.value.customer?'advance':'held',purpose:'',amount:invOverpaid.value};overpayErr.value='';mOverpay.value=true;return;
+  }
   const body={...nInv.value,items:nInv.value.items.map(it=>{const x={...it};delete x.deliverNowQty;delete x.defaultTaxCodes;
     // the server takes deliveredQty as what is handed over now (left out = all of it, as before)
     if(nInv.value.type==='invoice'&&nInv.value.delivery==='none')x.deliveredQty=0;
@@ -1362,7 +1395,8 @@ async function saveInv(){if(!nInv.value.items.length){mErr.value='Add at least o
       chequeNo:x.paymentMode==='cheque'?x.chequeNo:undefined,chequeDate:x.paymentMode==='cheque'?(x.chequeDate||undefined):undefined,chequeBank:x.paymentMode==='cheque'?x.chequeBank:undefined,chequeDrawer:x.paymentMode==='cheque'?x.chequeDrawer:undefined});
     body.payments=[{...part(I),amount:invFirstPart.value},...extras.map(x=>({...part(x),amount:r2x(x.amount)}))];
   }
-  saving.value=true;mErr.value='';try{await api('POST','/invoices',body);mInv.value=false;loadInvs();}catch(e){mErr.value=e.message;}saving.value=false;}
+  if(ov)body.overpay=ov;
+  saving.value=true;mErr.value='';try{const r=await api('POST','/invoices',body);mInv.value=false;loadInvs();if(r&&r.warning)alert(r.warning);}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delInv(id){if(!confirm('Delete invoice?'))return;try{await api('DELETE','/invoices/'+id);loadInvs();}catch(e){alert(e.message);}}
 async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;}try{poSrchRes.value=suppBrandsFirst(await api('GET','/products?search='+encodeURIComponent(poSrch.value)+'&limit=12'),nPO.value.supplier).slice(0,8);}catch(e){}}
 function addProdToPO(p){const isImp=nPO.value.purchaseType==='import';nPO.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0});poSrch.value='';poSrchRes.value=[];calcPO();}
@@ -1806,6 +1840,8 @@ function applyInvTypeTaxConfig(typeId){
     if(had.length&&nInv.value.items.length){const codes=new Set(had.map(tc=>tc.taxCode));for(const it of nInv.value.items)it.taxLines=(it.taxLines||[]).filter(tl=>!codes.has(tl.taxCode));}
     nInv.value.invTypeTaxConfig=[];
     nInv.value.toggledTaxes={};
+    // a Tax Invoice that only came from the old type goes back to Standard
+    if(nInv.value.typeMadeTaxInvoice){nInv.value.taxInvoice=false;nInv.value.typeMadeTaxInvoice=false;}
     applyInvTaxes();
     return;
   }
@@ -1819,6 +1855,10 @@ function applyInvTypeTaxConfig(typeId){
     if(tc.mode==='toggle')toggled[tc.taxCode]=false;
   }
   nInv.value.toggledTaxes=toggled;
+  // A type with "Always" taxes makes the bill a Tax Invoice, so its taxes go on the lines
+  // (the Standard button still takes them off). A type with none puts back a Tax Invoice it made.
+  if(t.taxConfig.some(tc=>tc.mode==='always')){if(!nInv.value.taxInvoice){nInv.value.taxInvoice=true;nInv.value.typeMadeTaxInvoice=true;}}
+  else if(nInv.value.typeMadeTaxInvoice){nInv.value.taxInvoice=false;nInv.value.typeMadeTaxInvoice=false;}
   // Apply to any existing items (e.g. if user added items first then changed type)
   applyInvTypeTaxesToItems();
 }
@@ -2266,7 +2306,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

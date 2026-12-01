@@ -1,0 +1,202 @@
+// Overpayments on a bill (New Invoice: Payment Received more than the total).
+//
+// The bill only takes its own total. The extra is either
+//   kept as advance  a customer payment receipt (utils/customerReceipts.js) with nothing applied: their credit
+//   held             money for something else for them (transport, labour…): a HeldMoney record (Expenses page)
+//
+// Held money in the books:
+//   received   Dr the till / bank / Cr Customer Funds Held     sourceType 'held', narration 'held'
+//   paid out   Dr Customer Funds Held / Cr the till / bank      sourceType 'held', narration 'held-out:<payout id>'
+//              or by our own cheque: Cr Cheques Payable, and an issued cheque on the Cheques page
+//              (postedBy 'held'); if it is cancelled / bounces the money is held again (chequeBack)
+// The rows carry the bill number as their reference, so the Daily Report shows where the money came from.
+const mongoose    = require('mongoose');
+const HeldMoney   = require('../models/HeldMoney');
+const Ledger      = require('../models/Ledger');
+const CashAccount = require('../models/CashAccount');
+const BankAccount = require('../models/BankAccount');
+const Cheque      = require('../models/Cheque');
+const Counter     = require('../models/Counter');
+const LedgerAccount   = require('../models/LedgerAccount');
+const CustomerReceipt = require('../models/CustomerReceipt');
+
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const EPS = 0.004;
+function fail(msg, status = 400) { const e = new Error(msg); e.status = status; throw e; }
+const MODEL = { cash: CashAccount, bank: BankAccount };
+const HELD = { account: 'Customer Funds Held', accountType: 'liability' };
+const PAYB = { account: 'Cheques Payable', accountType: 'cheque' };
+
+async function ensureHeldAccount() {
+  await LedgerAccount.updateOne({ name: HELD.account }, { $setOnInsert: { code: 'LIB-003', type: 'liability', isSystem: true,
+    description: 'Money customers gave us to pay charges for them (transport, labour…), not yet paid out' } }, { upsert: true });
+}
+
+// A cash / bank part → its account (the till or bank must exist)
+async function account(p) {
+  const id = p.paymentMode === 'cash' ? p.cashAccount : p.bankAccount;
+  const acc = MODEL[p.paymentMode] && mongoose.isValidObjectId(id) ? await MODEL[p.paymentMode].findById(id) : null;
+  if (!acc) fail(`Select the ${p.paymentMode === 'bank' ? 'bank' : 'cash'} account`);
+  return acc;
+}
+const move = (mode, id, delta) => delta && MODEL[mode] ? MODEL[mode].updateOne({ _id: id }, { $inc: { currentBalance: delta } }) : null;
+
+// Split what was paid into the bill's part and the extra. The extra comes out of the cash / transfer
+// parts, last first: a cheque can't be split between the bill and something else.
+// parts: [{ paymentMode, cashAccount, bankAccount, amount, … }] → { billParts, extraParts }
+function splitOverpay(parts, total) {
+  const paid = r2(parts.reduce((s, p) => s + p.amount, 0));
+  let extra = r2(paid - total);
+  if (!(extra > EPS)) return { billParts: parts, extraParts: [] };
+  const splittable = r2(parts.filter(p => p.paymentMode === 'cash' || p.paymentMode === 'bank').reduce((s, p) => s + p.amount, 0));
+  if (splittable < extra - EPS)
+    fail(`The extra ${extra.toFixed(2)} has to come from the cash or transfer part of the payment: a cheque can't be split between the bill and something else. Keep the cheques to the bill amount.`);
+  const billParts = parts.map(p => ({ ...p })), extraParts = [];
+  for (let i = billParts.length - 1; i >= 0 && extra > EPS; i--) {
+    const p = billParts[i];
+    if (p.paymentMode !== 'cash' && p.paymentMode !== 'bank') continue;
+    const take = r2(Math.min(p.amount, extra));
+    p.amount = r2(p.amount - take); extra = r2(extra - take);
+    extraParts.unshift({ paymentMode: p.paymentMode, cashAccount: p.cashAccount, bankAccount: p.bankAccount, amount: take });
+  }
+  return { billParts: billParts.filter(p => p.amount > EPS), extraParts };
+}
+
+// Check an overpay choice before anything is saved
+function checkOverpay(overpay, customer) {
+  const use = overpay && overpay.use;
+  if (use !== 'advance' && use !== 'held') fail('Say what the extra money is for: keep it in the customer\'s name, or hold it for another expense of theirs');
+  if (use === 'advance' && !customer) fail('Pick the customer to keep the extra in their name (a walk-in customer has no account)');
+  const purpose = String((overpay && overpay.purpose) || '').trim();
+  if (use === 'held' && !purpose) fail('Enter what the extra money is for (transport, labour…)');
+  return { use, purpose };
+}
+
+async function nextNo() { return `HOLD-${String(await Counter.next('held-money')).padStart(4, '0')}`; }
+
+// Hold the extra paid on a bill for another expense of the customer's
+async function holdFromInvoice(inv, extraParts, purpose, date) {
+  await ensureHeldAccount();
+  const received = [];
+  for (const p of extraParts) { const acc = await account(p); received.push({ paymentMode: p.paymentMode, cashAccount: p.paymentMode === 'cash' ? acc._id : undefined,
+    bankAccount: p.paymentMode === 'bank' ? acc._id : undefined, accountName: acc.name, amount: p.amount }); }
+  const amount = r2(received.reduce((s, p) => s + p.amount, 0));
+  const h = await HeldMoney.create({ heldNo: await nextNo(), invoice: inv._id, invoiceNo: inv.invoiceNo, customer: inv.customer || undefined,
+    customerName: inv.customerName || 'Walk-in Customer', date, amount, purpose, received, payouts: [], paidOut: 0 });
+  const base = { date, reference: inv.invoiceNo, sourceType: 'held', sourceId: h._id, narration: 'held',
+    description: `Overpayment on ${inv.invoiceNo} — held for ${purpose} (${h.customerName})` };
+  for (const p of received) {
+    await move(p.paymentMode, p.cashAccount || p.bankAccount, p.amount);
+    await Ledger.insertMany([{ ...base, account: p.accountName, accountType: p.paymentMode, debit: p.amount, credit: 0 },
+      { ...base, ...HELD, debit: 0, credit: p.amount }]);
+  }
+  return h;
+}
+
+// Keep the extra paid on a bill in the customer's name (advance credit, Customers → Payment)
+async function advanceFromInvoice(inv, extraParts, date) {
+  const { recordPayment } = require('./customerReceipts');
+  const done = [];
+  for (const p of extraParts) {
+    const rc = await recordPayment(inv.customer, { date, amount: p.amount, paymentMode: p.paymentMode, cashAccount: p.cashAccount, bankAccount: p.bankAccount,
+      allocations: [], leftover: 'advance', reference: inv.invoiceNo, note: `Overpayment on ${inv.invoiceNo}` });
+    rc.overpayOf = inv._id; await rc.save();
+    // the Daily Report lists it with the bill it was paid on
+    await Ledger.updateMany({ sourceType: 'receipt', sourceId: rc._id, narration: 'advance' },
+      { $set: { reference: inv.invoiceNo, description: `Overpayment on ${inv.invoiceNo} — kept as advance for ${rc.customerName} (${rc.receiptNo})` } });
+    done.push(rc);
+  }
+  return done;
+}
+
+// Deleting a bill: its held money goes too, if none of it was paid out
+async function removeForInvoice(inv) {
+  const list = await HeldMoney.find({ invoice: inv._id });
+  if (list.some(h => (h.payouts || []).length)) fail(`Money held from this bill (${list.find(h => h.payouts.length).heldNo}) has been paid out. Undo those pay-outs first (Expenses → Customer money held).`);
+  const kept = await CustomerReceipt.findOne({ overpayOf: inv._id }).select('receiptNo');
+  if (kept) fail(`The extra paid on this bill was kept as advance on receipt ${kept.receiptNo}. Undo it first (Customers → Payment → History).`);
+  for (const h of list) {
+    for (const p of h.received) await move(p.paymentMode, p.cashAccount || p.bankAccount, -p.amount);
+    await Ledger.deleteMany({ sourceType: 'held', sourceId: h._id });
+    await HeldMoney.deleteOne({ _id: h._id });
+  }
+}
+
+async function load(id) {
+  if (!mongoose.isValidObjectId(id)) fail('Invalid ID format');
+  const h = await HeldMoney.findById(id);
+  if (!h) fail('Not found', 404);
+  return h;
+}
+const recount = h => { h.paidOut = r2((h.payouts || []).filter(p => !p.returned).reduce((s, p) => s + p.amount, 0)); };
+
+// Pay (part of) the held money out: body { date, amount, paymentMode: cash | bank | cheque, cashAccount, bankAccount,
+// chequeNo, chequeDate, paidTo, note }
+async function payout(id, body) {
+  const h = await load(id);
+  const amount = r2(body.amount);
+  if (!(amount > 0)) fail('Enter the amount paid out');
+  const left = r2(h.amount - h.paidOut);
+  if (amount > left + EPS) fail(`Only ${left.toFixed(2)} of this money is still held`);
+  const date = body.date ? new Date(body.date) : new Date();
+  if (isNaN(date)) fail('Date is not valid');
+  const mode = body.paymentMode;
+  if (!['cash', 'bank', 'cheque'].includes(mode)) fail('Choose cash, bank transfer or cheque');
+  const paidTo = String(body.paidTo || '').trim(), note = String(body.note || '').trim();
+  const p = { _id: new mongoose.Types.ObjectId(), date, amount, paymentMode: mode, paidTo, note };
+  let moneySide;
+  if (mode === 'cheque') {
+    const chequeNo = String(body.chequeNo || '').trim();
+    if (!chequeNo) fail('Enter the cheque number');
+    const due = body.chequeDate ? new Date(body.chequeDate) : date;
+    if (isNaN(due)) fail('Cheque date is not valid');
+    const chq = await Cheque.create({ chequeNo, direction: 'issued', amount, date, dueDate: due, party: paidTo || `${h.purpose} for ${h.customerName}`,
+      reference: h.invoiceNo, status: 'pending', postedBy: 'held', contraAccount: HELD.account, contraType: HELD.accountType,
+      notes: `held:${h._id}:${p._id}`, history: [{ date: new Date(), action: 'created', note: `${h.purpose} for ${h.customerName} (${h.invoiceNo})` }] });
+    Object.assign(p, { cheque: chq._id, chequeNo, accountName: `Cheque #${chequeNo}` });
+    moneySide = PAYB;
+  } else {
+    const acc = await account({ ...body, paymentMode: mode });
+    Object.assign(p, { cashAccount: mode === 'cash' ? acc._id : undefined, bankAccount: mode === 'bank' ? acc._id : undefined, accountName: acc.name });
+    moneySide = { account: acc.name, accountType: mode };
+    await move(mode, acc._id, -amount);
+  }
+  await ensureHeldAccount();
+  const base = { date, reference: h.invoiceNo, sourceType: 'held', sourceId: h._id, narration: `held-out:${p._id}`,
+    description: `${h.purpose} paid${paidTo ? ' to ' + paidTo : ''} for ${h.customerName} (from ${h.invoiceNo})` };
+  await Ledger.insertMany([{ ...base, ...HELD, debit: amount, credit: 0 }, { ...base, ...moneySide, debit: 0, credit: amount }]);
+  h.payouts.push(p); recount(h);
+  await h.save();
+  return h;
+}
+
+// Undo a pay-out (a cheque only while it hasn't cleared)
+async function deletePayout(id, payoutId) {
+  const h = await load(id);
+  const p = (h.payouts || []).find(x => String(x._id) === String(payoutId));
+  if (!p) fail('Pay-out not found', 404);
+  if (p.returned) fail(`Cheque #${p.chequeNo} was cancelled / bounced, so this money is already held again. It stays on the list as a record.`);
+  if (p.cheque) {
+    const chq = await Cheque.findById(p.cheque);
+    if (chq && chq.status !== 'pending') fail(`Cheque #${chq.chequeNo} is already ${chq.status}. It can't be undone here.`);
+    if (chq) await Cheque.deleteOne({ _id: chq._id });
+  } else await move(p.paymentMode, p.cashAccount || p.bankAccount, p.amount);
+  await Ledger.deleteMany({ sourceType: 'held', sourceId: h._id, narration: `held-out:${p._id}` });
+  h.payouts = h.payouts.filter(x => String(x._id) !== String(p._id)); recount(h);
+  await h.save();
+  return h;
+}
+
+// Our cheque for a pay-out was cancelled / bounced: the money is held again
+async function chequeBack(chq) {
+  const m = /^held:([a-f0-9]{24}):([a-f0-9]{24})$/.exec(chq.notes || '');
+  if (!m) return;
+  const h = await HeldMoney.findById(m[1]);
+  const p = h && (h.payouts || []).find(x => String(x._id) === m[2]);
+  if (!p) return;
+  p.returned = true; recount(h);
+  if (h.markModified) h.markModified('payouts');
+  await h.save();
+}
+
+module.exports = { splitOverpay, checkOverpay, holdFromInvoice, advanceFromInvoice, removeForInvoice, payout, deletePayout, chequeBack };

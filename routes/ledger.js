@@ -211,16 +211,40 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     //                                       credit "Collected by Bank Transfer"
     //   cheques deposited                   credit "Cheques Deposited — from cheques in hand"
     //   cash taken from a till to the bank  already in the till (opening / sales / …)
+    const tot2 = list => list.reduce((s, i) => s + i.amount, 0);
     const bankIn = new Map();
     const toBank = (bank, kind, item) => { if (!bankIn.has(bank)) bankIn.set(bank, []); bankIn.get(bank).push({ ...item, name: `${kind} · ${item.name}` }); };
     for (const r of receipts.filter(r => r.accountType === 'bank' && isToday(r)))
       toBank(r.account, 'Today\'s sale by transfer', { ...recItem(r), invoiceId: r.sourceId });
 
+    // ── Paid more than the bill (New Invoice): the extra, kept as advance or held for another expense of
+    // the customer's (transport, labour…). Credit, listed by bill number; by transfer it is also in Bank Deposits.
+    const isOverpay = r => (r.sourceType === 'held' && r.narration === 'held') || (r.sourceType === 'receipt' && r.narration === 'advance' && /^Overpayment on /.test(r.description || ''));
+    const overIn = (await Ledger.find({ date: df, accountType: { $in: ['cash', 'bank'] }, debit: { $gt: 0 },
+      $or: [{ sourceType: 'held', narration: 'held' }, { sourceType: 'receipt', narration: 'advance' }] }).lean())
+      .filter(r => isOverpay(r) && (r.accountType === 'bank' || cashNames.includes(r.account)));
+    if (overIn.length) {
+      const items = overIn.map(r => ({ ref: r.reference || '—', name: `${r.description.replace(/^Overpayment on \S+ — /, '')} · ${r.accountType === 'bank' ? 'transfer to ' + r.account : 'cash'}`, amount: r.debit }));
+      credit({ type: 'collection', label: `Overpayments on Bills — held for customer expenses / kept as advance (${items.length})`, credit: tot2(items), items });
+      overIn.forEach((r, k) => { if (r.accountType === 'bank') toBank(r.account, 'Overpayment by transfer', items[k]); });
+    }
+    // Held money paid out for the customer (cash, transfer or our cheque). A transfer / cheque didn't come
+    // out of the till, so it is credited back on its own line and the cash in hand stays right.
+    const heldOutRows = await Ledger.find({ date: df, sourceType: 'held', narration: /^held-out:/, credit: { $gt: 0 } }).lean();
+    if (heldOutRows.length) {
+      const how = r => r.accountType === 'cash' ? 'cash' : r.accountType === 'bank' ? 'transfer from ' + r.account : 'our cheque';
+      const items = heldOutRows.map(r => ({ ref: r.reference || '—', name: `${r.description} · ${how(r)}`, description: r.description, amount: r.credit }));
+      debit({ type: 'expense', label: `Customer Expenses Paid Out — from overpayments (${items.length})`, debit: tot2(items), count: items.length, items });
+      const notTill = heldOutRows.map((r, k) => [r, items[k]]).filter(([r]) => !(r.accountType === 'cash' && cashNames.includes(r.account))).map(([, i]) => i);
+      if (notTill.length)
+        credit({ type: 'collection', label: `Customer Expenses Paid by Transfer / Cheque — not from the till (${notTill.length})`, credit: tot2(notTill), items: notTill });
+    }
+
     // Customer money received by transfer today for anything but today's bills
     const otherBank = [
       ...receipts.filter(r => r.accountType === 'bank' && !isToday(r)),
-      ...await Ledger.find({ date: df, accountType: 'bank', debit: { $gt: 0 },
-        $or: [{ sourceType: 'customer', narration: 'opening-payment' }, { sourceType: 'receipt', narration: { $in: ['advance', 'held'] } }] }).lean(),
+      ...(await Ledger.find({ date: df, accountType: 'bank', debit: { $gt: 0 },
+        $or: [{ sourceType: 'customer', narration: 'opening-payment' }, { sourceType: 'receipt', narration: { $in: ['advance', 'held'] } }] }).lean()).filter(r => !isOverpay(r)),
     ];
     if (otherBank.length) {
       const items = otherBank.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.debit, invoiceId: r.sourceType === 'invoice' ? r.sourceId : undefined }));
@@ -274,7 +298,7 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     if (heldOut.length)
       debit({ type: 'expense', label: `Customers' Charges Paid Out / Held Money Returned (${heldOut.length})`, debit: heldOut.reduce((s, r) => s + r.credit, 0), count: heldOut.length,
         items: heldOut.map(r => ({ ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit })) });
-    const rest = refundCash.filter(r => !isHeld(r));
+    const rest = refundCash.filter(r => !isHeld(r) && !isOverpay(r));
     const refOut = rest.filter(r => r.credit > 0), refIn = rest.filter(r => r.debit > 0);
     if (refOut.length)
       debit({ type: 'expense', label: `Refunds / Change Paid to Customers (${refOut.length})`, debit: refOut.reduce((s, r) => s + r.credit, 0), count: refOut.length,

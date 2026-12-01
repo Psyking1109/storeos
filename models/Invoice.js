@@ -49,6 +49,9 @@ const invoiceSchema = new mongoose.Schema({
   customerAddress: { type: String, default: '' },
   customerPhone:   { type: String, default: '' },
   taxInvoice:      { type: Boolean, default: false },
+  // Paid more than the bill (not part of the bill): kept as the customer's advance, or held for another
+  // expense of theirs (HeldMoney, Expenses page)
+  overpayment:     { amount: { type: Number, default: 0 }, use: { type: String, default: '' }, purpose: { type: String, default: '' } },
   dateOfDelivery:  { type: Date },
   placeOfSupply:   { type: String, default: '' },
   date:            { type: Date, default: Date.now },

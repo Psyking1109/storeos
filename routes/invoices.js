@@ -15,6 +15,7 @@ const CustomerReceipt = require('../models/CustomerReceipt');
 const { formatIrd } = require('../utils/irdNumbering');
 const numbering = require('../utils/invoiceNumbering');
 const { loadTaxMap, saleTaxRows } = require('../utils/taxAccounts');
+const heldMoney = require('../utils/heldMoney');
 const { requirePermission } = require('../middleware/auth');
 const escapeRegex = require('../utils/escapeRegex');
 // Invoices, Proformas and Undelivered each have their own switch (Users screen)
@@ -202,6 +203,16 @@ async function receivePayment(inv, p) {
 }
 
 // Mark each line with its product's current "track stock" setting (false for services etc.)
+// Whether a tax is the store's own (SSCL: Dr cost, Cr tax account, not on the bill) comes from
+// Setup → Tax Rates, not from what the screen sent; so it always posts to the right accounts
+async function stampTaxFlags(items) {
+  const map = await loadTaxMap();
+  for (const i of items || []) for (const tl of i.taxLines || []) {
+    const t = map[tl.taxCode]; if (!t) continue;
+    tl.businessTax = t.businessTax;
+  }
+}
+
 async function stampTrackStock(items) {
   const ids = (items || []).filter(i => i.product).map(i => i.product);
   const untracked = new Set((await Product.find({ _id: { $in: ids }, trackStock: false }, '_id')).map(p => String(p._id)));
@@ -313,6 +324,7 @@ router.post('/', createPermission, async (req, res) => {
     delete data.payments;
 
     await stampTrackStock(data.items);
+    await stampTaxFlags(data.items);
 
     // Calculate taxes/totals (same for all three document types — a quote still needs a price)
     const { subtotal, totalTax, businessTaxTotal, breakdown } = calcTaxes(data.items || [], data.taxInclusive);
@@ -323,9 +335,21 @@ router.post('/', createPermission, async (req, res) => {
     data.total = (data.taxInclusive
       ? (data.items||[]).reduce((s,i) => s+(i.lineTotal||0), 0)
       : subtotal + totalTax) - (data.discount || 0);
+    // Paid more than the bill: the bill takes its total; the extra is kept in the customer's name
+    // (advance) or held for another expense of theirs (utils/heldMoney.js) — never on the bill itself
+    let extraParts = [], overpay = null;
+    if (docType === 'invoice' && (Number(data.paid) || 0) > data.total + 0.004) {
+      overpay = heldMoney.checkOverpay(data.overpay, data.customer);
+      const parts = payParts || [{ amount: Math.round(Number(data.paid) * 100) / 100, paymentMode: data.paymentMode || 'cash',
+        cashAccount: data.cashAccount, bankAccount: data.bankAccount }];
+      const split = heldMoney.splitOverpay(parts, Math.round(data.total * 100) / 100);
+      extraParts = split.extraParts;
+      if (payParts) payParts = split.billParts;
+      data.paid = data.total;
+      data.overpayment = { amount: Math.round(extraParts.reduce((s, p) => s + p.amount, 0) * 100) / 100, use: overpay.use, purpose: overpay.purpose };
+    }
+    delete data.overpay;
     data.balance = data.total - (data.paid || 0);
-    if (payParts && data.paid > data.total + 0.004)
-      return res.status(400).json({ error: `The payments add up to ${data.paid.toFixed(2)}, more than the ${data.total.toFixed(2)} bill. For more than the bill, use Customers → Payment (advance / change).` });
 
     // ══════════════════════════════════════════════════════════════
     // BOOKING / PROFORMA — soft commitment only. No stock, ledger, or
@@ -440,6 +464,15 @@ router.post('/', createPermission, async (req, res) => {
         drawer: data.chequeDrawer, date: data.date,
       });
     }
+    if (extraParts.length) {
+      try {
+        if (overpay.use === 'held') await heldMoney.holdFromInvoice(invoice, extraParts, overpay.purpose, invoice.date);
+        else await heldMoney.advanceFromInvoice(invoice, extraParts, invoice.date);
+      } catch (e) {
+        // the bill itself is saved; say what happened to the extra
+        return res.status(201).json({ ...invoice.toObject(), warning: `Invoice ${invoice.invoiceNo} is saved, but the extra ${data.overpayment.amount.toFixed(2)} was not recorded: ${e.message}` });
+      }
+    }
 
     res.status(201).json(invoice);
   } catch(err) { res.status(400).json({ error:err.message }); }
@@ -464,6 +497,7 @@ router.post('/:id/convert', requirePermission('proformas'), requirePermission('i
       deliveredQty: 0, deliveries: []
     }));
     await stampTrackStock(items);
+    await stampTaxFlags(items);
     for (const i of items) if (i.trackStock === false) { i.deliveredQty = i.qty; i.deliveries = [{ qty: i.qty, date: source.date }]; }
 
     const { subtotal, totalTax, businessTaxTotal, breakdown } = calcTaxes(items, source.taxInclusive);
@@ -756,6 +790,8 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
       const chqs = await Cheque.find({ invoice: inv._id });
       const used = chqs.find(c => c.status !== 'pending');
       if (used) return res.status(400).json({ error: `Cheque #${used.chequeNo} for this invoice is already ${used.status}. Reverse it first.` });
+      // money paid on top of the bill: held money goes with it (if none was paid out); advance must be undone first
+      await heldMoney.removeForInvoice(inv);
 
       // Reverse cash/bank balances for payments received (from this invoice's ledger rows)
       const payRows = await Ledger.find({ sourceType: 'invoice', sourceId: inv._id, accountType: { $in: ['bank','cash'] }, debit: { $gt: 0 } });
@@ -791,7 +827,7 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
     await Ledger.deleteMany({ sourceId:inv._id, sourceType:'invoice' });
     await Invoice.findByIdAndDelete(req.params.id);
     res.json({ message:'Deleted' });
-  } catch(err) { res.status(500).json({ error:err.message }); }
+  } catch(err) { res.status(err.status || 500).json({ error:err.message }); }
 });
 
 // Bills saved before the type's name was stored on them: fill it in once the database is up

@@ -22,6 +22,7 @@ const { chequeReturned } = require('../utils/customerReceipts');
 //            bounced / cancelled before clearing: Dr Cheques Payable / Cr AP
 
 const RECV = 'Cheques Receivable', PAYB = 'Cheques Payable';
+const { chequeBack } = require('../utils/heldMoney');
 
 function rows(chq, date, description, lines) {
   const base = { date: date || new Date(), description, reference: chq.chequeNo, sourceType: 'cheque', sourceId: chq._id };
@@ -239,6 +240,7 @@ router.patch('/:id/status', async (req, res) => {
           { account: PAYB, accountType: 'cheque', debit: chq.amount, credit: 0 },
           { account: contra.account, accountType: contra.accountType, debit: 0, credit: chq.amount },
         ]);
+        if (chq.postedBy === 'held') await chequeBack(chq);   // paid out held money: it is held again
         if (settlesParty) {
           // Re-open the PO balance; the stage removal and supplier balance must move together
           await dropPurchaseStage(chq.purchase, chq._id);

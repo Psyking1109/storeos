@@ -44,6 +44,8 @@ const customerReceiptSchema = new mongoose.Schema({
   bounced:      { type: Boolean, default: false },
   // Paid in several parts at once (cheques, transfers, cash): every part's receipt has the same group
   group:        { type: String, default: '' },
+  // The extra paid on this bill (New Invoice), kept as advance
+  overpayOf:    { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });
