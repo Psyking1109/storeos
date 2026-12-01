@@ -16,7 +16,7 @@ const allocationSchema = new mongoose.Schema({
 }, { _id: false });
 
 const moneySchema = {
-  paymentMode: { type: String, enum: ['cash', 'bank', 'advance', 'cheque'] },
+  paymentMode: { type: String, enum: ['cash', 'bank', 'advance', 'cheque', 'linked'] },   // linked = bank money linked from Banking → To link
   cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
   bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
   accountName: { type: String, default: '' },
@@ -46,6 +46,8 @@ const customerReceiptSchema = new mongoose.Schema({
   group:        { type: String, default: '' },
   // The extra paid on this bill (New Invoice), kept as advance
   overpayOf:    { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
+  // Bank money recorded first and linked to this customer later (Banking → To link): undone from there
+  bankReceipt:  { type: mongoose.Schema.Types.ObjectId, ref: 'BankReceipt' },
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });

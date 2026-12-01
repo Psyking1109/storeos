@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 // Money that came into a bank before there was a bill for it (often a walk-in or one-time customer).
 // It is recorded first, and linked later to one or more bills and/or a customer expense (utils/bankReceipts.js).
 const linkSchema = new mongoose.Schema({
-  kind:         { type: String, enum: ['invoice', 'held'], required: true },
+  kind:         { type: String, enum: ['invoice', 'held', 'customer'], required: true },
   date:         { type: Date, required: true },
   amount:       { type: Number, required: true },
   invoice:      { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
@@ -11,6 +11,12 @@ const linkSchema = new mongoose.Schema({
   customerName: { type: String, default: '' },
   held:         { type: mongoose.Schema.Types.ObjectId, ref: 'HeldMoney' },   // customer expense (Expenses page)
   purpose:      { type: String, default: '' },
+  // linked to a customer: their opening balance first, the rest kept as advance (a customer receipt)
+  customer:     { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
+  receipt:      { type: mongoose.Schema.Types.ObjectId, ref: 'CustomerReceipt' },
+  receiptNo:    { type: String, default: '' },
+  opening:      { type: Number, default: 0 },
+  advance:      { type: Number, default: 0 },
 }, { timestamps: true });
 
 const bankReceiptSchema = new mongoose.Schema({

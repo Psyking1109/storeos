@@ -850,6 +850,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
             <tr v-for="l in r.links" :key="l._id" style="font-size:12px;color:var(--tx2)">
               <td class="mn" style="padding-left:18px">↳ {{fd(l.date)}}</td>
               <td colspan="3"><template v-if="l.kind==='invoice'">Bill <a href="#" class="mn ca" @click.prevent="openRptInvoice({invoiceId:l.invoice})">{{l.invoiceNo}}</a> · {{l.customerName}}</template>
+                <template v-else-if="l.kind==='customer'">Customer {{l.customerName}} · <span v-if="l.opening">opening balance {{f(l.opening)}}</span><span v-if="l.opening&&l.advance">, </span><span v-if="l.advance">advance {{f(l.advance)}}</span> <span class="mn" style="color:var(--tx3)">({{l.receiptNo}})</span></template>
                 <template v-else>Customer expense: {{l.purpose}} · {{l.customerName}} <span style="color:var(--tx3)">(Expenses → Customer money held)</span></template></td>
               <td></td><td style="text-align:right" class="mn">{{f(l.amount)}}</td><td></td>
               <td><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delBrecLink(r,l)">Undo</button></td>
@@ -3478,6 +3479,12 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <input v-model="b.amount" type="number" step="0.01" class="fc" style="width:130px"/>
         <button class="btn btn-d btn-sm" @click="brl.bills.splice(k,1)">✕</button>
       </div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:12px 0 6px">Customer (opening balance / advance)</div>
+      <div class="fr">
+        <div class="fl"><label>Customer</label><select v-model="brl.cust" class="fc"><option value="">— None —</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select></div>
+        <div class="fl"><label>Amount</label><input v-model="brl.custAmount" type="number" step="0.01" class="fc" placeholder="0.00" :disabled="!brl.cust"/></div>
+      </div>
+      <div v-if="brl.cust" style="font-size:12px;color:var(--tx3);margin-top:-4px">Pays their opening balance first<span v-if="brlCust&&n(brlCust.openingDue)>0"> (owes {{f(brlCust.openingDue)}})</span>; the rest is kept as their advance credit, used on later bills from Customers → Payment.</div>
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:12px 0 6px">Customer expense (transport, labour…)</div>
       <div class="fr">
         <div class="fl"><label>Amount</label><input v-model="brl.exAmount" type="number" step="0.01" class="fc" placeholder="0.00"/></div>

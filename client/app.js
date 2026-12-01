@@ -1357,8 +1357,9 @@ async function saveBrec(){const x=brecF.value;
   saving.value=true;mErr.value='';
   try{await api('POST','/bank-receipts',x);mBrec.value=false;loadBaccs();loadBrecs();btab.value='link';}catch(e){mErr.value=e.message;}
   saving.value=false;}
-function openBrecLink(r){brl.value={r,date:today,q:'',res:[],bills:[],exAmount:'',exPurpose:'',exName:''};mErr.value='';mBrecLink.value=true;}
-const brlTotal=computed(()=>Math.round(((brl.value.bills||[]).reduce((t,b)=>t+n(b.amount),0)+n(brl.value.exAmount))*100)/100);
+function openBrecLink(r){brl.value={r,date:today,q:'',res:[],bills:[],exAmount:'',exPurpose:'',exName:'',cust:'',custAmount:''};mErr.value='';loadCusts();mBrecLink.value=true;}
+const brlTotal=computed(()=>Math.round(((brl.value.bills||[]).reduce((t,b)=>t+n(b.amount),0)+n(brl.value.exAmount)+(brl.value.cust?n(brl.value.custAmount):0))*100)/100);
+const brlCust=computed(()=>custs.value.find(c=>c._id===brl.value.cust)||null);
 let _brlT=null;
 function srchBrlInvs(){clearTimeout(_brlT);const q=brl.value.q.trim();if(!q){brl.value.res=[];return;}
   _brlT=setTimeout(async()=>{try{const list=await api('GET','/invoices?type=invoice&search='+encodeURIComponent(q));
@@ -1372,10 +1373,11 @@ async function saveBrecLink(){const x=brl.value;
   if(n(x.exAmount)>0&&!String(x.exPurpose||'').trim()){mErr.value='Enter what the customer expense is for';return;}
   const body={date:x.date,bills:x.bills.filter(b=>n(b.amount)>0).map(b=>({invoice:b.invoice,amount:n(b.amount)}))};
   if(n(x.exAmount)>0)body.expense={amount:n(x.exAmount),purpose:x.exPurpose,customerName:x.exName};
+  if(x.cust&&n(x.custAmount)>0)body.customer={customer:x.cust,amount:n(x.custAmount)};
   saving.value=true;mErr.value='';
-  try{await api('POST','/bank-receipts/'+x.r._id+'/links',body);mBrecLink.value=false;loadBrecs();}catch(e){mErr.value=e.message;}
+  try{await api('POST','/bank-receipts/'+x.r._id+'/links',body);mBrecLink.value=false;loadBrecs();if(body.customer)loadCusts();}catch(e){mErr.value=e.message;}
   saving.value=false;}
-async function delBrecLink(r,l){if(!confirm('Undo this link of '+f(l.amount)+'? '+(l.kind==='invoice'?l.invoiceNo+' will owe it again.':'The customer expense money goes.')))return;
+async function delBrecLink(r,l){if(!confirm('Undo this link of '+f(l.amount)+'? '+(l.kind==='invoice'?l.invoiceNo+' will owe it again.':l.kind==='customer'?'It comes off '+l.customerName+'\'s opening balance / advance.':'The customer expense money goes.')))return;
   try{await api('DELETE','/bank-receipts/'+r._id+'/links/'+l._id);loadBrecs();}catch(e){alert(e.message);}}
 async function delBrec(r){if(!confirm('Delete '+r.receiptNo+' ('+f(r.amount)+' from '+r.from+')? It comes off '+r.bankName+'.'))return;
   try{await api('DELETE','/bank-receipts/'+r._id);loadBrecs();loadBaccs();}catch(e){alert(e.message);}}
@@ -2341,7 +2343,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

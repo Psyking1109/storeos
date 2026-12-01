@@ -7,6 +7,9 @@
 //   linked to a bill  Dr Bank Money to Link / Cr Accounts Receivable sourceType 'invoice' (the bill),
 //                                                                     narration 'bankrcpt:<receipt>:<link>'
 //                     → the bill is paid; a named customer's balance comes down; their statement shows it
+//   linked to a customer  their opening balance first (Dr Bank Money to Link / Cr AR, sourceType 'customer'),
+//                     the rest kept as their advance credit (sourceType 'receipt', narration 'advance'):
+//                     a customer payment receipt (paymentMode 'linked') in Customers → Payment, undone from here
 //   linked to an expense  Dr Bank Money to Link / Cr Customer Funds Held   sourceType 'held', narration 'held-link'
 //                     → a HeldMoney record (Expenses → Customer money held), paid out from there
 const mongoose    = require('mongoose');
@@ -65,14 +68,15 @@ async function record(body) {
   return rc;
 }
 
-// body: { date, bills: [{ invoice, amount }], expense: { amount, purpose, customerName } }
+// body: { date, bills: [{ invoice, amount }], expense: { amount, purpose, customerName }, customer: { customer, amount } }
 async function link(id, body) {
   const rc = await load(id);
   const date = parseDate(body.date);
   const bills = (Array.isArray(body.bills) ? body.bills : []).map(b => ({ invoice: b && b.invoice, amount: r2(b && b.amount) })).filter(b => b.amount > 0);
   const ex = body.expense && r2(body.expense.amount) > 0 ? { amount: r2(body.expense.amount), purpose: String(body.expense.purpose || '').trim(), customerName: String(body.expense.customerName || '').trim() } : null;
-  if (!bills.length && !ex) fail('Choose the bills (and amounts) or the customer expense to link');
-  const total = r2(bills.reduce((s, b) => s + b.amount, 0) + (ex ? ex.amount : 0));
+  const cu = body.customer && r2(body.customer.amount) > 0 ? { id: body.customer.customer, amount: r2(body.customer.amount) } : null;
+  if (!bills.length && !ex && !cu) fail('Choose the bills, a customer or a customer expense to link');
+  const total = r2(bills.reduce((s, b) => s + b.amount, 0) + (ex ? ex.amount : 0) + (cu ? cu.amount : 0));
   if (total > rc.left + EPS) fail(`Only ${rc.left.toFixed(2)} of ${rc.receiptNo} is left to link; this adds up to ${total.toFixed(2)}`);
   // check every bill first: nothing is written unless all of it can be
   const invs = [];
@@ -86,6 +90,8 @@ async function link(id, body) {
     invs.push([inv, b.amount]);
   }
   if (ex && !ex.purpose) fail('Enter what the customer expense is for (transport, labour…)');
+  const cust = cu ? (mongoose.isValidObjectId(cu.id) ? await Customer.findById(cu.id) : null) : null;
+  if (cu && !cust) fail('Pick the customer');
   await ensureAccounts();
   for (const [inv, amount] of invs) {
     const l = { _id: new mongoose.Types.ObjectId(), kind: 'invoice', date, amount, invoice: inv._id, invoiceNo: inv.invoiceNo, customerName: inv.customerName || '' };
@@ -108,6 +114,18 @@ async function link(id, body) {
     rc.links.push({ _id: new mongoose.Types.ObjectId(), kind: 'held', date, amount: ex.amount, held: h._id, purpose: ex.purpose, customerName: name });
     recount(rc); await rc.save();
   }
+  if (cu) {
+    const { recordPayment } = require('./customerReceipts');
+    const { openingDue } = require('./customerOpening');
+    const due = Math.max(0, r2(openingDue(cust)));
+    const opening = r2(Math.min(due, cu.amount)), advance = r2(cu.amount - opening);
+    const rcp = await recordPayment(cust._id, { date, amount: cu.amount, allocations: opening > EPS ? [{ opening: true, amount: opening }] : [],
+      leftover: 'advance', reference: rc.receiptNo, note: `Bank money ${rc.receiptNo} — ${rc.from}` }, { linked: rc });
+    rcp.bankReceipt = rc._id; await rcp.save();
+    rc.links.push({ _id: new mongoose.Types.ObjectId(), kind: 'customer', date, amount: cu.amount, customer: cust._id, customerName: cust.name,
+      receipt: rcp._id, receiptNo: rcp.receiptNo, opening, advance });
+    recount(rc); await rc.save();
+  }
   return rc;
 }
 
@@ -124,6 +142,11 @@ async function unlink(id, linkId) {
       if (inv.customer) await Customer.updateOne({ _id: inv.customer }, { $inc: { balance: l.amount } });
     }
     await Ledger.deleteMany({ sourceType: 'invoice', narration: `bankrcpt:${rc._id}:${l._id}` });
+  } else if (l.kind === 'customer') {
+    const CustomerReceipt = require('../models/CustomerReceipt');
+    const { undoReceipt } = require('./customerReceipts');
+    const rcp = await CustomerReceipt.findById(l.receipt);
+    if (rcp) await undoReceipt(rcp, { fromLink: true });   // refuses if their advance from it has been used since
   } else {
     const h = await HeldMoney.findById(l.held);
     if (h && (h.payouts || []).length) fail(`Some of this money has been paid out (Expenses → Customer money held). Undo those pay-outs first.`);

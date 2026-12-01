@@ -73,6 +73,7 @@ async function moveMoney(money, delta) {
 }
 const side = money => ({ account: money.name, accountType: money.type });
 const moneyFields = m => !m ? { paymentMode: 'advance', accountName: 'Advance credit' }
+  : m.mode === 'linked' ? { paymentMode: 'linked', accountName: m.label }
   : m.mode === 'cheque' ? { paymentMode: 'cheque', accountName: `Cheque #${m.cheque.chequeNo}` }
   : { paymentMode: m.mode, cashAccount: m.mode === 'cash' ? m.acc._id : undefined, bankAccount: m.mode === 'bank' ? m.acc._id : undefined, accountName: m.acc.name };
 
@@ -154,7 +155,14 @@ async function postInvoicePart(rc, part, money, dir, date) {
 // One opening-balance part (cash / bank through utils/customerOpening.js, or from advance: just recorded)
 async function postOpeningPart(rc, part, money, date) {
   part.openingPaymentId = new mongoose.Types.ObjectId();
-  if (money && money.mode === 'cheque') {
+  if (money && money.mode === 'linked') {
+    // Bank money linked later: Dr Bank Money to Link / Cr Accounts Receivable (no till / bank moves now)
+    await Customer.updateOne({ _id: rc.customer }, { $push: { openingPayments: { _id: part.openingPaymentId, date, amount: part.amount,
+      paymentMode: 'linked', accountName: money.label, reference: rc.receiptNo, note: `receipt:${rc._id}` } }, $inc: { balance: -part.amount } });
+    const base = { date, reference: rc.receiptNo, sourceType: 'customer', sourceId: part.openingPaymentId, narration: 'opening-payment',
+      description: `Opening balance received — ${rc.customerName} (${rc.receiptNo}, ${money.label})` };
+    await Ledger.insertMany([{ ...base, ...side(money), debit: part.amount, credit: 0 }, { ...base, ...AR, debit: 0, credit: part.amount }]);
+  } else if (money && money.mode === 'cheque') {
     // A cheque on the opening balance: Dr Cheques Receivable / Cr Accounts Receivable (same rows as customerOpening)
     await Customer.updateOne({ _id: rc.customer }, { $push: { openingPayments: { _id: part.openingPaymentId, date, amount: part.amount,
       paymentMode: 'cheque', accountName: RECV, reference: rc.receiptNo, note: `receipt:${rc._id}` } }, $inc: { balance: -part.amount } });
@@ -221,11 +229,14 @@ async function nextNo(kind) {
 //                 | 'change' (give it back), change: { paymentMode, cashAccount, bankAccount } }
 // paymentMode 'cheque' (chequeNo, chequeDate, chequeBank, chequeDrawer): the cheque goes to the Cheques page in
 // hand; the bills are paid as with cash. If it bounces or comes back, they are unpaid again (chequeReturned).
-async function recordPayment(customerId, body) {
+// opts.linked: bank money recorded first (utils/bankReceipts.js) — it is already in the bank, sitting in
+// Bank Money to Link; only the server passes it, never the request body
+async function recordPayment(customerId, body, opts = {}) {
   const c = await loadCustomer(customerId);
   const date = parseDate(body.date);
-  const fromAdvance = body.paymentMode === 'advance';
-  const money = fromAdvance ? null : await moneyAccount(body, 'the payment', { cheque: true });
+  const fromAdvance = !opts.linked && body.paymentMode === 'advance';
+  const money = opts.linked ? { mode: 'linked', acc: null, name: 'Bank Money to Link', type: 'liability', label: `Bank money ${opts.linked.receiptNo} (${opts.linked.bankName})` }
+    : fromAdvance ? null : await moneyAccount(body, 'the payment', { cheque: true });
   const byCheque = money && money.mode === 'cheque';
   const parts = await checkAllocations(c, body.allocations, +1, !fromAdvance);
   const applied = r2(parts.reduce((s, p) => s + p.amount, 0));
@@ -402,6 +413,7 @@ async function reverseMoney(rows) {
 
 // Undo a receipt: bills, customer balance and advance, tills / banks and the books all go back
 async function undoReceipt(rc, opts = {}) {
+  if (rc.bankReceipt && !opts.fromLink && !opts.force) fail('This came from bank money linked to the customer. Undo it in Banking → To link.');
   const fromAdvance = rc.paymentMode === 'advance';
   if (rc.cheque && !opts.force) {
     if (rc.bounced) fail(`Cheque #${rc.chequeNo} of this receipt bounced or came back, so its bills are already unpaid again. It stays in History.`);
@@ -482,4 +494,4 @@ async function chequeReturned(chq) {
 
 const listReceipts = customerId => CustomerReceipt.find({ customer: customerId }).sort({ date: -1, createdAt: -1 }).lean();
 
-module.exports = { openItems, recordPayment, recordMultiPayment, recordRefund, recordPayout, deleteReceipt, listReceipts, chequeReturned };
+module.exports = { undoReceipt, openItems, recordPayment, recordMultiPayment, recordRefund, recordPayout, deleteReceipt, listReceipts, chequeReturned };
