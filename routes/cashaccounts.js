@@ -302,6 +302,15 @@ router.get('/:id/ledger', requireAuth, manage, async (req, res) => {
       else if (r.credit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'debit', amount: r.credit, source: 'receipt', sourceId: r.sourceId, editable: false });
     }
 
+    // Customer money held for expenses (overpaid bills): received into / paid out of this till; and cash-count
+    // adjustments. Their ledger rows are the only record of the cash moving, so they are listed from there.
+    const heldRows = await Ledger.find({ sourceType: { $in: ['held', 'adjustment'] }, accountType: 'cash', account: acc.name,
+      ...(Object.keys(dateFilter).length ? { date: dateFilter } : {}) }).lean();
+    for (const r of heldRows) {
+      if (r.debit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'credit', amount: r.debit, source: r.sourceType, sourceId: r.sourceId, editable: false });
+      else if (r.credit > 0) rows.push({ date: r.date, description: r.description, reference: r.reference || '', type: 'debit', amount: r.credit, source: r.sourceType, sourceId: r.sourceId, editable: false });
+    }
+
     // Expenses paid FROM this account
     const expQ = { cashAccount: req.params.id };
     if (Object.keys(dateFilter).length) expQ.date = dateFilter;
