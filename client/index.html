@@ -3770,7 +3770,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <div style="display:flex;align-items:center;gap:8px">
           <h3>{{poDet.purchaseNo}}</h3>
           <span class="badge" :class="poDet.purchaseType==='import'?'bimp':'bloc'" style="font-size:10px">{{poDet.purchaseType}}</span>
-          <span class="badge" :class="poDet.isFinalized?'bpaid':'bpend'" style="font-size:10px">{{poDet.isFinalized?'Items locked':'Open'}}</span>
+          <span class="badge" :class="poDet.isFinalized?'bpaid':'bpend'" style="font-size:10px">{{poDet.isFinalized?'Items locked':'Items open'}}</span>
         </div>
         <div style="font-size:12px;color:var(--tx2);margin-top:3px">{{poDet.supplierName||'No Supplier'}} &mdash; {{fd(poDet.date)}}<span v-if="poDet.supplierBillNo"> &mdash; Supplier bill <strong class="mn">{{poDet.supplierBillNo}}</strong></span></div>
       </div>
@@ -3891,7 +3891,12 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                     <input v-if="!poDet.isFinalized" v-model="item.unitCost" type="number" min="0" step="0.01" class="fc" style="padding:3px 6px;width:100px;text-align:right;font-family:var(--fm)" @input="calcPodet()" @blur="item.unitCost=+item.unitCost||0"/>
                     <span v-else style="font-family:var(--fm)">{{f(item.unitCost)}}</span>
                   </td>
-                  <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);color:var(--org)">{{f(item.taxAmount||0)}}</td>
+                  <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);color:var(--org)">
+                    <div v-if="!poDet.isFinalized" class="po-taxes" style="display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap;margin-bottom:3px">
+                      <span v-for="(tl,ti) in (item.taxLines||[])" :key="tl.taxCode" class="txbadge">{{tl.taxCode}} {{tl.rate}}%<span class="rm" style="cursor:pointer;margin-left:3px" @click="item.taxLines.splice(ti,1);calcPodet()" title="Remove this tax">×</span></span>
+                      <select class="fc po-addtax" style="padding:1px 4px;font-size:11px;width:72px" @change="poDetAddTaxToItem(item,$event.target.value);$event.target.value=''"><option value="">+Tax</option><option v-for="t in txRates" :key="t.code" :value="t.code">{{t.code}} {{t.rate}}%</option></select>
+                    </div>
+                    {{f(item.taxAmount||0)}}</td>
                   <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);font-weight:700">{{f(item.lineTotal)}}</td>
                   <td v-if="!poDet.isFinalized" style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:center">
                     <button v-if="!(poDet.receipts||[]).length" class="btn btn-d btn-sm" @click="poDetRemoveItem(idx)" style="padding:2px 7px">×</button>

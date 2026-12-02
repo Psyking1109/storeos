@@ -2101,6 +2101,7 @@ async function savePoDetItems(){
 const calcPodet=calcPoDet;
 
 function poDetAddTaxToItem(item,code){
+  if(!item.taxLines)item.taxLines=[];
   if(!code||item.taxLines.some(tl=>tl.taxCode===code))return;
   const tr=txRates.value.find(t=>t.code===code);
   if(!tr)return;
@@ -2108,7 +2109,7 @@ function poDetAddTaxToItem(item,code){
   calcPodet();
 }
 function openPODetail(po){
-  poDet.value={...po};poPayOpen.value=false;
+  poDet.value={...po,items:(po.items||[]).map(i=>({...i,taxLines:[...(i.taxLines||[])]}))};poPayOpen.value=false;loadTxRates();
   const today2=ymd(new Date());
   newStage.value={amount:0,date:today2,paymentMode:'bank',description:'',reference:'',cashAccount:'',bankAccount:'',billNo:po.supplierBillNo||''};
   loadCas();loadBaccs();
