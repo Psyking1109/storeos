@@ -1968,11 +1968,49 @@ async function saveDelivery(){
     const updated=await api('POST','/invoices/'+delDoc.value._id+'/deliver',{deliveries});
     mDelivery.value=false;
     loadInvs();
-    invDet.value=updated;
+    // the bill opens with its delivery notes, the new one first in line to print
+    invDet.value=updated;mInvDetail.value=true;
   }catch(e){alert(e.message);}
   delivering.value=false;
 }
 
+// ── DELIVERY NOTES: one per delivery (all lines handed over at the same time), printed customer + office copy ──
+// A bill's deliveries are its lines' delivery records, grouped by when they happened; numbered DN-<bill>-1, -2…
+function deliveryNotes(inv){
+  const items=inv&&inv.items||[];const keys=new Map();
+  for(const it of items)for(const d of it.deliveries||[]){const k=new Date(d.date).toISOString();if(!keys.has(k))keys.set(k,new Date(d.date));}
+  const order=[...keys.keys()].sort();
+  return order.map((k,ix)=>{
+    const lines=items.map(it=>{const ds=it.deliveries||[];
+      const now=ds.filter(d=>new Date(d.date).toISOString()===k).reduce((t,d)=>t+n(d.qty),0);
+      const before=ds.filter(d=>new Date(d.date).toISOString()<k).reduce((t,d)=>t+n(d.qty),0);
+      return {name:it.productName,sku:it.sku||'',unit:it.unit||'',qty:n(it.qty),before,now,left:Math.max(0,n(it.qty)-before-now)};});
+    return {key:k,date:keys.get(k),no:'DN-'+inv.invoiceNo+'-'+(ix+1),lines:lines.filter(l=>l.now>0||l.left>0||l.before>0),
+      itemsNow:lines.filter(l=>l.now>0).length,last:ix===order.length-1};});
+}
+function printDeliveryNote(inv,dn){
+  if(!dn){const all=deliveryNotes(inv);dn=all[all.length-1];}
+  if(!dn){alert('Nothing has been delivered on this bill yet.');return;}
+  const c=coSettings.value||{};const e=tbEsc;const q=v=>String(Math.round(n(v)*1000)/1000);
+  const td='padding:6px 8px;border:1px solid #999;',tdr=td+'text-align:right;';
+  const rows=dn.lines.map((l,i)=>'<tr'+(l.now>0?'':' style="color:#888"')+'><td style="'+td+'">'+(i+1)+'</td><td style="'+td+'">'+e(l.name)+(l.sku?'<div style="font-size:10px;color:#777">'+e(l.sku)+'</div>':'')+'</td><td style="'+td+'">'+e(l.unit)+'</td>'+
+    '<td style="'+tdr+'">'+q(l.qty)+'</td><td style="'+tdr+'">'+q(l.before)+'</td><td style="'+tdr+'font-weight:700;font-size:14px">'+q(l.now)+'</td><td style="'+tdr+'">'+q(l.left)+'</td></tr>').join('');
+  const pending=dn.lines.some(l=>l.left>0);
+  const logo=c.logoData&&/^data:image\//.test(c.logoData)?'<img src="'+e(c.logoData)+'" style="max-height:50px;max-width:170px;float:right">':'';
+  const copy=label=>'<div style="min-height:270mm;display:flex;flex-direction:column;font-size:12px;color:#111">'+logo+
+    '<div style="font-size:18px;font-weight:700">'+e(c.companyName||'')+'</div><div style="color:#444">'+[c.address,c.phone,c.email].filter(Boolean).map(e).join(' · ')+'</div>'+
+    '<div style="clear:both;display:flex;justify-content:space-between;align-items:flex-end;margin:14px 0 10px;border-bottom:2px solid #204d4a;padding-bottom:6px">'+
+      '<div style="font-size:22px;font-weight:700;color:#204d4a;letter-spacing:1px">DELIVERY NOTE</div><div style="font-weight:700;border:1px solid #204d4a;padding:3px 10px;border-radius:4px">'+e(label)+'</div></div>'+
+    '<table style="width:100%;margin-bottom:12px;font-size:12px"><tr><td style="vertical-align:top;width:55%"><div style="color:#666;font-size:10px;text-transform:uppercase">Deliver to</div>'+
+      '<div style="font-weight:700;font-size:14px">'+e(inv.customerName||'Walk-in Customer')+'</div>'+[inv.customerAddress,inv.customerPhone].filter(Boolean).map(x=>'<div>'+e(x)+'</div>').join('')+(inv.placeOfSupply?'<div>Place: '+e(inv.placeOfSupply)+'</div>':'')+'</td>'+
+      '<td style="vertical-align:top;text-align:right"><div><span style="color:#666">Delivery note:</span> <strong>'+e(dn.no)+'</strong></div><div><span style="color:#666">Date:</span> '+e(fd(dn.date))+'</div>'+
+      '<div><span style="color:#666">Bill no:</span> '+e(inv.invoiceNo)+'</div><div><span style="color:#666">Bill date:</span> '+e(fd(inv.date))+'</div></td></tr></table>'+
+    '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#eef3f2">'+['#','Item','Unit',['Ordered',1],['Delivered before',1],['Delivered now',1],['Still to deliver',1]].map(h=>Array.isArray(h)?'<th style="'+tdr+'">'+h[0]+'</th>':'<th style="'+td+'text-align:left">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table>'+
+    (pending?'<div style="margin-top:8px;color:#a15c00">Items still to deliver will follow on a later delivery note.</div>':'<div style="margin-top:8px;color:#1b6b3a">This completes the delivery of this bill.</div>')+
+    '<div style="flex:1"></div><div style="display:flex;gap:30px;margin-top:40px">'+['Delivered by','Vehicle no.','Received by (name & signature)'].map(s=>'<div style="flex:1;border-top:1px solid #333;padding-top:4px;font-size:11px;color:#444">'+s+'</div>').join('')+'</div>'+
+    '<div style="font-size:10px;color:#777;margin-top:10px">Received the above goods in good order and condition.</div></div>';
+  openPrintWindow('Delivery Note '+dn.no,copy('CUSTOMER COPY')+'<div style="page-break-before:always"></div>'+copy('OFFICE COPY'));
+}
 // ── PO DETAIL: Payment Stages + Goods Received ────────────────────────────
 async function finalizePO(){
   if(!confirm('Lock the items and extra costs on this purchase? Payments and goods received can still be added.'))return;
@@ -2368,7 +2406,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

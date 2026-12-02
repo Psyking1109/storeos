@@ -534,6 +534,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td v-if="pg!=='pro'"><span v-if="i.overallDeliveryStatus" class="badge" :class="delivClass(i.overallDeliveryStatus)">{{delivLabel(i.overallDeliveryStatus)}}</span></td>
           <td><div class="fx g6">
             <button v-if="i.type==='invoice'&&i.overallDeliveryStatus&&i.overallDeliveryStatus!=='fully_delivered'" class="btn btn-g btn-sm" @click="openDeliveryModal(i)" title="Record goods handed over">🚚 Deliver</button>
+            <button v-if="i.type==='invoice'&&deliveryNotes(i).length" class="btn btn-o btn-sm" @click="printDeliveryNote(i)" title="Print the latest delivery note (all of them: open the bill)">🖨 DN</button>
             <button v-if="i.type==='proforma'&&!i.converted" class="btn btn-g btn-sm" @click="convertToInvoice(i)" :disabled="converting">{{converting?'…':'→ Invoice'}}</button>
             <button v-if="i.type==='invoice'&&i.balance>0" class="btn btn-g btn-sm" @click="openPay(i,'inv')">Pay</button>
             <button v-if="i.type==='invoice'&&!i.isReturn&&i.status!=='pending'" class="btn btn-o btn-sm" @click="openReturn(i)">Return</button>
@@ -1157,6 +1158,11 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 <td style="padding:12px 14px;font-weight:700;color:var(--grn);font-size:14px">Total in Hand (Cash + Cheques) <span style="font-weight:400;font-size:11px;color:var(--tx3)">= Credit − Debit</span></td>
                 <td style="padding:12px 14px"></td>
                 <td style="padding:12px 14px;text-align:right;font-family:var(--fm);font-weight:700;font-size:19px;color:var(--grn)">{{f(rpt.cashInHandWithCheques||0)}}</td>
+              </tr>
+              <tr v-if="rpt.issuedPending&&rpt.issuedPending.count" style="background:rgba(224,82,82,.05)">
+                <td style="padding:8px 14px;color:var(--tx2);font-size:12px">Our cheques written, not yet realized at the bank ({{rpt.issuedPending.count}}) <span style="color:var(--tx3)">— for information, not in the totals: they come out of the bank when you mark them cleared</span></td>
+                <td style="padding:8px 14px"></td>
+                <td style="padding:8px 14px;text-align:right;font-family:var(--fm);color:var(--red)">{{f(rpt.issuedPending.total)}}</td>
               </tr>
             </tfoot>
           </table>
@@ -4109,6 +4115,14 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         </tr>
       </tbody>
     </table></div>
+    <!-- Delivery notes: one per delivery -->
+    <div v-if="invDet.type==='invoice'&&deliveryNotes(invDet).length" style="margin-bottom:12px;border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:6px">Delivery notes</div>
+      <div v-for="dn in deliveryNotes(invDet).slice().reverse()" :key="dn.key" class="dn-row" style="display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:3px 0">
+        <span><span class="mn ca">{{dn.no}}</span> · {{fd(dn.date)}} · {{dn.itemsNow}} item{{dn.itemsNow===1?'':'s'}} handed over<span v-if="dn.last&&invDet.overallDeliveryStatus!=='fully_delivered'" style="color:var(--org)"> · rest still to deliver</span></span>
+        <button class="btn btn-o btn-sm" @click="printDeliveryNote(invDet,dn)">🖨 Print</button>
+      </div>
+    </div>
     <div style="display:grid;grid-template-columns:1fr 240px;gap:14px">
       <div>
         <div v-if="(invDet.taxBreakdown||[]).length" style="background:rgba(240,165,0,.05);border:1px solid rgba(240,165,0,.2);border-radius:var(--r);padding:10px 12px;margin-bottom:10px">

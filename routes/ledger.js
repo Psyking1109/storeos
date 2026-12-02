@@ -425,6 +425,52 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       debit({ type: 'purchase', label: `Purchase Payments in Cash (${purCash.length})`, debit: purCash.reduce((s, r) => s + r.credit, 0),
         items: purCash.map(r => ({ ref: r.reference || '—', name: r.description, amount: r.credit })) });
 
+    // ── Our own cheques written today (Purchases, Suppliers → Pay, Cheques page, journals) ──
+    // Debit: what the cheque paid (a supplier's PO, an expense…). Credit: the cheque itself, pending until it
+    // is realized at the bank. Neither touches the till, so together they leave the cash in hand as it is.
+    // (Customer expenses paid by our cheque have their own lines above.)
+    const ourChqRows = await Ledger.find({ date: df, account: 'Cheques Payable', credit: { $gt: 0 }, sourceType: { $in: ['purchase', 'cheque', 'journal'] } }).lean();
+    if (ourChqRows.length) {
+      const poIds = [...new Set(ourChqRows.filter(r => r.sourceType === 'purchase').map(r => String(r.sourceId)))];
+      const pos = poIds.length ? await Purchase.find({ _id: { $in: poIds } }).select('purchaseNo supplierName paymentStages').lean() : [];
+      const stageCheque = new Map();
+      for (const po of pos) for (const st of po.paymentStages || []) if (st.cheque) stageCheque.set(String(st._id), { cheque: String(st.cheque), po });
+      const chqIdOf = async r => {
+        if (r.sourceType === 'purchase') { const m = /^stage:(.+)$/.exec(r.narration || ''); const x = m && stageCheque.get(m[1]); return x ? x.cheque : null; }
+        if (r.sourceType === 'cheque') return String(r.sourceId);
+        const c = await Cheque.findOne({ notes: `journal:${r.sourceId}` }).select('_id').lean(); return c ? String(c._id) : null;
+      };
+      const ids = [];
+      for (const r of ourChqRows) ids.push(await chqIdOf(r));
+      const chqs = new Map((await Cheque.find({ _id: { $in: ids.filter(Boolean) } }).lean()).map(c => [String(c._id), c]));
+      const paidFor = new Map(), written = new Map();
+      for (const [k, r] of ourChqRows.entries()) {
+        const c = chqs.get(ids[k]);
+        if (c && c.opening) continue;   // written before StoreOS: not today's
+        // what it paid: the other side of the row
+        let what;
+        if (r.sourceType === 'purchase') what = 'Purchase Payments by Cheque';
+        else {
+          const other = await Ledger.findOne({ sourceType: r.sourceType, sourceId: r.sourceId, date: r.date, debit: r.credit, account: { $ne: 'Cheques Payable' } }).select('account').lean();
+          what = !other ? 'Paid by Cheque' : other.account === 'Accounts Payable' ? 'Supplier Payments by Cheque' : `${other.account} — paid by cheque`;
+        }
+        const chNo = c ? c.chequeNo : (r.reference || '—');
+        if (!paidFor.has(what)) paidFor.set(what, []);
+        paidFor.get(what).push({ ref: r.reference || chNo, name: `${r.description}${c ? ' · cheque #' + c.chequeNo : ''}`, description: r.description, amount: r.credit });
+        const key = c ? String(c._id) : 'row' + r._id;
+        const w = written.get(key) || { ref: '#' + chNo, name: c ? `${c.party} · ${c.accountName || 'bank not set'} · due ${new Date(c.dueDate).toISOString().slice(0, 10)}${c.status !== 'pending' ? ' · ' + c.status : ''}` : r.description, amount: 0 };
+        w.amount = Math.round((w.amount + r.credit) * 100) / 100; written.set(key, w);
+      }
+      for (const [what, items] of paidFor)
+        debit({ type: 'purchase', label: `${what} (${items.length})`, debit: tot2(items), count: items.length, items });
+      const wl = [...written.values()];
+      if (wl.length) credit({ type: 'cheque_out', label: `Our Cheques Written — pending until realized at the bank (${wl.length})`, credit: tot2(wl), items: wl });
+    }
+    // Our cheques not yet realized at the end of this day (information only: not in the totals)
+    const ourPending = (await Cheque.find({ direction: 'issued', opening: { $ne: true }, createdAt: { $lte: dayEnd },
+      $or: [{ status: 'pending' }, { status: 'cleared', clearedDate: { $gt: dayEnd } }] }).select('amount').lean());
+    const issuedPending = { count: ourPending.length, total: Math.round(ourPending.reduce((t, c) => t + c.amount, 0) * 100) / 100 };
+
     // (purchase payments now included in expense block above)
 
     // Journal entries (Chart of Accounts "Post Entry" / "+ Journal Entry") that moved cash in a till.
@@ -498,6 +544,8 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       // in hand at the end of the day: cash in the tills + cheques not yet deposited / passed on
       chequesInHand: chqClosing,
       chequesAtStart: chqOpening,
+      // our own cheques written and not yet realized at the bank (not in the totals)
+      issuedPending,
       cashInHandWithCheques: cashInHand + chqClosing,
       undepositedCheques: { count: undepositedCheques.length, total: chqClosing, items: undepositedCheques },
       cashAccounts: accountOpenings.map(a => ({ name: a.name, opening: a.openingBalance, balance: a.closingBalance })),
