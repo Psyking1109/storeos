@@ -37,9 +37,16 @@ async function payPurchase(po, p) {
     if (!acc) throw new Error('Bank account not found');
     stage.bankAccount = acc._id; account = acc.name; accountType = 'bank';
   } else if (p.paymentMode === 'cheque') {
-    const chq = await Cheque.create({ chequeNo: p.reference, direction: 'issued', amount, date,
-      dueDate: p.chequeDate || date, party: po.supplierName || 'Supplier', partyId: po.supplier,
-      reference: po.purchaseNo, purchase: po._id, status: 'pending', postedBy: 'purchase' });
+    // Our cheque, drawn on one of our bank accounts (p.bankAccount): it leaves that bank when marked cleared.
+    // p.chequeId: one cheque paying several POs (Suppliers → Pay) — already written, this PO takes its part.
+    let chq = p.chequeId ? await Cheque.findById(p.chequeId) : null;
+    if (!chq) {
+      const bank = p.bankAccount && mongoose.isValidObjectId(p.bankAccount) ? await BankAccount.findById(p.bankAccount) : null;
+      chq = await Cheque.create({ chequeNo: p.reference, direction: 'issued', amount, date,
+        dueDate: p.chequeDate || date, party: po.supplierName || 'Supplier', partyId: po.supplier,
+        account: bank ? bank._id : undefined, accountName: bank ? bank.name : '',
+        reference: po.purchaseNo, purchase: po._id, status: 'pending', postedBy: 'purchase' });
+    }
     stage.cheque = chq._id; account = 'Cheques Payable'; accountType = 'cheque';
   } else {
     const acc = await CashAccount.findByIdAndUpdate(p.cashAccount, { $inc: { currentBalance: -amount } });
@@ -345,7 +352,7 @@ router.patch('/:id/payment', async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const po = await Purchase.findById(req.params.id);
     if (!po) return res.status(404).json({ error: 'Not found' });
-    const p = { amount, paymentMode, cashAccount, bankAccount, reference: chequeNo || '', date, description: 'Payment' };
+    const p = { amount, paymentMode, cashAccount, bankAccount, reference: chequeNo || '', chequeDate: req.body.chequeDate, date, description: 'Payment' };
     const pe = stagePaymentError(p);
     if (pe) return res.status(400).json({ error: pe });
     res.json(await payPurchase(po, p));
@@ -379,7 +386,9 @@ router.delete('/:id/payment-stage/:stageId', async (req, res) => {
         return res.status(400).json({ error: `Paid with endorsed cheque #${chq.chequeNo}. Reverse the endorsement from Cheques.` });
       if (chq && chq.status !== 'pending')
         return res.status(400).json({ error: `Cheque #${chq.chequeNo} is already ${chq.status}. It can't be removed here.` });
-      if (chq) await Cheque.findByIdAndDelete(chq._id);
+      // one cheque can pay several POs (Suppliers → Pay): only this PO's part comes off it
+      if (chq && chq.amount - stage.amount > 0.004) await Cheque.updateOne({ _id: chq._id }, { $inc: { amount: -stage.amount } });
+      else if (chq) await Cheque.findByIdAndDelete(chq._id);
     }
     // Reverse cash/bank deduction
     if (stage.paymentMode === 'cash' && stage.cashAccount) {
@@ -606,3 +615,5 @@ router.patch('/:id/goods-received', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.payPurchase = payPurchase;
+module.exports.stagePaymentError = stagePaymentError;

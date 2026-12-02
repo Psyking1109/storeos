@@ -616,7 +616,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <tr v-for="s in suppsShown" :key="s._id">
           <td><div style="font-weight:600;color:var(--txt)">{{s.name}}</div><div v-if="(s.brands||[]).length" style="font-size:11px;color:var(--tx3)">{{s.brands.join(' · ')}}</div></td><td class="mn">{{s.phone||'—'}}</td>
           <td class="mn" style="text-align:right" :class="s.balance>0?'cr':'cg'">{{f(s.balance)}}</td>
-          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openSupp(s)">Edit</button><button class="btn btn-b btn-sm" @click="viewSuppHist(s)">History</button><button class="btn btn-b btn-sm" @click="openPartyStmt('supplier',s)">Statement</button></div></td>
+          <td><div class="fx g6"><button class="btn btn-g btn-sm" @click="openSupPay(s)">Pay</button><button class="btn btn-o btn-sm" @click="openSupp(s)">Edit</button><button class="btn btn-b btn-sm" @click="viewSuppHist(s)">History</button><button class="btn btn-b btn-sm" @click="openPartyStmt('supplier',s)">Statement</button></div></td>
         </tr>
         <tr v-if="!suppsShown.length"><td colspan="4" class="emp"><div class="eic">🏭</div><div>{{suppBrandFilter?'No supplier for this brand':'No suppliers'}}</div></td></tr>
       </tbody>
@@ -911,7 +911,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <td style="color:var(--txt);font-weight:500">{{c.party}}
             <div v-if="c.thirdParty" style="font-size:10px;color:var(--tx3)"><span class="badge bpend" style="font-size:9px">3rd party</span> drawn by {{c.drawer}}</div>
             <div v-if="c.status==='endorsed'&&c.endorsement" style="font-size:10px;color:var(--tx2)">→ endorsed to {{c.endorsement.payee||c.endorsement.expenseAccount}}<span v-if="c.endorsement.purchaseNo"> ({{c.endorsement.purchaseNo}})</span></div>
-          </td><td class="cm">{{c.bank||'—'}}</td>
+          </td><td class="cm">{{c.direction==='issued'&&c.accountName?c.accountName:(c.bank||'—')}}<div v-if="c.direction==='issued'&&c.accountName" style="font-size:10px;color:var(--tx3)">our account</div></td>
           <td class="mn cm">{{fd(c.date)}}</td>
           <td class="mn" :class="chqDue(c)?'cr':'cm'">{{fd(c.dueDate)}}{{chqDue(c)?' ⚠️':''}}</td>
           <td class="mn fw" style="text-align:right">{{f(c.amount)}}</td>
@@ -2725,7 +2725,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}} ({{f(a.currentBalance)}})</option>
         </select>
       </div>
-      <div class="fl" v-if="payMode==='bank'"><label>Bank Account *</label>
+      <div class="fl" v-if="payMode==='bank'||(payMode==='cheque'&&!payDoc?.invoiceNo)"><label>{{payMode==='cheque'?'Drawn on (our bank) *':'Bank Account *'}}</label>
         <select v-model="payBankAcc" class="fc">
           <option value="">— Select —</option>
           <option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option>
@@ -3441,6 +3441,40 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
   </div>
 </div>
 
+<!-- PAY A SUPPLIER (Suppliers → Pay): their unpaid POs; cash, bank transfer, or our cheque drawn on a bank -->
+<div class="mo" v-if="mSupPay" @click.self="mSupPay=false">
+  <div class="md" style="max-width:640px">
+    <div class="mh"><h3>Pay {{sp.s.name}}</h3><button class="xbtn" @click="mSupPay=false">✕</button></div>
+    <div class="mb">
+      <div v-if="mErr" class="al al-d" style="margin-bottom:10px">{{mErr}}</div>
+      <div class="fr">
+        <div class="fl"><label>Date</label><input v-model="sp.date" type="date" class="fc"/></div>
+        <div class="fl"><label>Amount paying</label><input v-model="sp.amount" type="number" step="0.01" class="fc" @input="spFill" placeholder="fills the oldest POs first"/></div>
+      </div>
+      <div class="fr">
+        <div class="fl"><label>Paid by</label><select v-model="sp.paymentMode" class="fc"><option value="cheque">Cheque</option><option value="bank">Bank Transfer</option><option value="cash">Cash</option></select></div>
+        <div class="fl" v-if="sp.paymentMode==='cash'"><label>Cash Account *</label><select v-model="sp.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}} ({{f(a.currentBalance)}})</option></select></div>
+        <div class="fl" v-else><label>{{sp.paymentMode==='cheque'?'Drawn on (our bank) *':'From bank account *'}}</label><select v-model="sp.bankAccount" class="fc"><option value="">— Select —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}} ({{f(a.currentBalance)}})</option></select></div>
+      </div>
+      <div class="fr" v-if="sp.paymentMode==='cheque'">
+        <div class="fl"><label>Cheque No. *</label><input v-model="sp.chequeNo" class="fc"/></div>
+        <div class="fl"><label>Cheque Date (post-dated ok)</label><input v-model="sp.chequeDate" type="date" class="fc"/></div>
+      </div>
+      <div v-if="sp.paymentMode==='cheque'" style="font-size:11px;color:var(--tx3);margin:6px 0 8px">One cheque for all the POs below. It goes to Cheques as issued, drawn on that bank; the money leaves the bank when you mark it cleared.</div>
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:8px 0 6px">Unpaid purchase orders ({{sp.pos.length}})</div>
+      <div v-if="sp.loading" style="color:var(--tx3);font-size:13px">Loading…</div>
+      <div v-else-if="!sp.pos.length" style="color:var(--tx3);font-size:13px">Nothing owed on purchase orders.</div>
+      <div v-for="po in sp.pos" :key="po._id" class="sp-po" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+        <input type="checkbox" :checked="n(po.pay)>0" @change="po.pay=$event.target.checked?po.balance:'';sp.amount=spTotal"/>
+        <span style="flex:1;font-size:13px"><span class="mn ca">{{po.purchaseNo}}</span> <span style="color:var(--tx3);font-size:11px">{{fd(po.date)}}</span> · owes {{f(po.balance)}}</span>
+        <input v-model="po.pay" type="number" step="0.01" class="fc" style="width:130px" @input="sp.amount=spTotal" placeholder="0.00"/>
+      </div>
+      <div style="text-align:right;margin-top:8px;font-size:13px">Paying <strong class="mn ca">{{f(spTotal)}}</strong></div>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="mSupPay=false">Cancel</button><button class="btn btn-p" @click="saveSupPay" :disabled="saving||!(spTotal>0)">Pay {{f(spTotal)}}</button></div>
+  </div>
+</div>
+
 <!-- MONEY IN TO LINK LATER (Banking) -->
 <div class="mo" v-if="mBrec" @click.self="mBrec=false">
   <div class="md" style="max-width:520px">
@@ -3776,7 +3810,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                   <option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}} ({{f(a.currentBalance)}})</option>
                 </select>
               </div>
-              <div class="fl" v-if="newStage.paymentMode==='bank'"><label>Bank Account *</label>
+              <div class="fl" v-if="newStage.paymentMode==='bank'||newStage.paymentMode==='cheque'"><label>{{newStage.paymentMode==='cheque'?'Drawn on (our bank) *':'Bank Account *'}}</label>
                 <select v-model="newStage.bankAccount" class="fc">
                   <option value="">— Select —</option>
                   <option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option>

@@ -70,16 +70,19 @@ async function adjustInvoice(chq, paidDelta) {
   inv.paid = Math.max(0, (inv.paid || 0) + paidDelta);
   await inv.save();
 }
+// The PO payment(s) a cheque made come off: one PO, or several when one cheque paid several (Suppliers → Pay)
 async function dropPurchaseStage(poId, chequeId) {
-  if (!poId) return false;
-  const po = await Purchase.findById(poId);
-  if (!po) return false;
-  const st = po.paymentStages.find(s => String(s.cheque) === String(chequeId));
-  if (!st) return false;
-  po.paymentStages.pull(st._id);
-  if (!po.paymentStages.length) po.paid = 0;
-  await po.save();
-  return true;
+  const pos = await Purchase.find({ 'paymentStages.cheque': chequeId });
+  if (poId && !pos.some(p => String(p._id) === String(poId))) { const one = await Purchase.findById(poId); if (one) pos.push(one); }
+  let dropped = false;
+  for (const po of pos) {
+    const before = po.paymentStages.length;
+    po.paymentStages = po.paymentStages.filter(s => String(s.cheque) !== String(chequeId));
+    if (po.paymentStages.length === before) continue;
+    if (!po.paymentStages.length) po.paid = 0;
+    await po.save(); dropped = true;
+  }
+  return dropped;
 }
 function log(chq, action, note) { chq.history.push({ date: new Date(), action, note: note || '' }); }
 

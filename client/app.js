@@ -1346,6 +1346,24 @@ const invFirstPart=computed(()=>Math.round((n(nInv.value.paid)-(nInv.value.extra
 // Goods on the bill: all handed over now, all later (Undelivered), or part now (per line)
 // (Part now: a line left empty is handed over in full)
 function setInvDelivery(mode){nInv.value.delivery=mode;}
+// ── Pay a supplier (Suppliers → Pay): their unpaid POs, oldest first; one cheque can pay several ──
+const mSupPay=ref(false),sp=ref({s:{},pos:[]});
+const spTotal=computed(()=>Math.round((sp.value.pos||[]).reduce((t,p)=>t+n(p.pay),0)*100)/100);
+function openSupPay(s){sp.value={s,date:today,amount:'',paymentMode:'cheque',cashAccount:'',bankAccount:'',chequeNo:'',chequeDate:'',pos:[],loading:true};mErr.value='';loadCas();loadBaccs();mSupPay.value=true;
+  api('GET','/suppliers/'+s._id+'/open-purchases').then(l=>{sp.value.pos=(l||[]).map(p=>({...p,pay:''}));}).catch(e=>{mErr.value=e.message;}).finally(()=>{sp.value.loading=false;});}
+// typed amount → oldest POs first
+function spFill(){let left=n(sp.value.amount);for(const p of sp.value.pos){const t=Math.min(Math.max(left,0),p.balance);p.pay=t>0?Math.round(t*100)/100:'';left-=t;}}
+async function saveSupPay(){const x=sp.value;
+  if(x.paymentMode==='cash'&&!x.cashAccount){mErr.value='Select the cash account';return;}
+  if(x.paymentMode!=='cash'&&!x.bankAccount){mErr.value=x.paymentMode==='cheque'?'Choose the bank account the cheque is drawn on':'Select the bank account';return;}
+  if(x.paymentMode==='cheque'&&!String(x.chequeNo||'').trim()){mErr.value='Enter the cheque number';return;}
+  for(const p of x.pos)if(n(p.pay)>p.balance+0.004){mErr.value=p.purchaseNo+' owes only '+f(p.balance);return;}
+  if(n(x.amount)>spTotal.value+0.004){mErr.value='The amount is more than the POs owe ('+f(spTotal.value)+'). Supplier advances are not handled here.';return;}
+  saving.value=true;mErr.value='';
+  try{await api('POST','/suppliers/'+x.s._id+'/payments',{date:x.date,paymentMode:x.paymentMode,cashAccount:x.cashAccount||undefined,bankAccount:x.bankAccount||undefined,
+      chequeNo:x.chequeNo,chequeDate:x.chequeDate||undefined,allocations:x.pos.filter(p=>n(p.pay)>0).map(p=>({purchase:p._id,amount:n(p.pay)}))});
+    mSupPay.value=false;loadSupps();loadCas();loadBaccs();}catch(e){mErr.value=e.message;}
+  saving.value=false;}
 // ── Money in a bank to link to bills later (Banking → "+ Money to link", "To link") ──
 const brecs=ref([]),brecAll=ref(false),mBrec=ref(false),brecF=ref({}),mBrecLink=ref(false),brl=ref({r:{},bills:[],res:[],q:''});
 const brecOpen=computed(()=>brecs.value.filter(r=>n(r.left)>0.004));
@@ -1688,7 +1706,8 @@ async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return
     saving.value=true;
     try{await api('PATCH','/invoices/'+payDoc.value._id+'/payment',{payments,date:payDate.value});mPay.value=false;loadInvs();}catch(e){alert(e.message);}
     saving.value=false;return;
-  }const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
+  }const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}
+  if(!payDoc.value?.invoiceNo&&payMode.value==='cheque'&&!payBankAcc.value){alert('Choose the bank account the cheque is drawn on');return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
 // Bank accounts carry the bank's own figures: current balance (negative = overdrawn), overdraft approved,
 // total holds, unrealized cheques; available = current + overdraft approved − holds − unrealized cheques.
 function openBAcc(a){
@@ -2045,6 +2064,7 @@ function openPODetail(po){
 async function savePayStage(){
   if(!newStage.value.amount||newStage.value.amount<=0){alert('Enter amount');return;}
   {const pe=payAccountErr(newStage.value.paymentMode,newStage.value.cashAccount,newStage.value.bankAccount,newStage.value.reference,'out');if(pe){alert(pe==='Enter the cheque number'?'Enter the cheque number in Reference':pe);return;}}
+  if(newStage.value.paymentMode==='cheque'&&!newStage.value.bankAccount){alert('Choose the bank account the cheque is drawn on');return;}
   saving.value=true;
   try{
     const d={...newStage.value};
@@ -2348,7 +2368,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
