@@ -3842,6 +3842,11 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         </div>
         <div v-if="!poTimeline.length" style="padding:12px;color:var(--tx3);font-size:12px">Nothing yet. Use the buttons above as things happen.</div>
       </div>
+      <!-- Prices include tax but it was never split out (saved before the fix) -->
+      <div v-if="poNeedsTaxRecalc(poDet)" class="al al-w" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px">The prices on this purchase include tax, but the tax wasn't split out when it was saved, so it shows 0.</span>
+        <button class="btn btn-p btn-sm" @click="recalcPoTaxes" :disabled="saving">Work out taxes again</button>
+      </div>
       <!-- Taxes on this purchase -->
       <div v-if="(poDet.taxTotals||[]).length" style="margin-bottom:14px">
         <div style="font-size:12px;font-weight:600;color:var(--txt);margin-bottom:7px">Taxes on this purchase</div>
@@ -3860,7 +3865,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       </div>
       <!-- Items -->
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:7px">
-            <div style="font-size:12px;font-weight:600;color:var(--txt)">Items</div>
+            <div style="font-size:12px;font-weight:600;color:var(--txt)">Items<span v-if="poDet.taxInclusive" class="badge bpend" style="font-size:9px;margin-left:6px" title="The prices on this purchase include tax: the tax is split out of them">prices include tax</span></div>
             <div v-if="!poDet.isFinalized" style="display:flex;gap:6px">
               <button class="btn btn-g btn-sm" @click="savePoDetItems">💾 Save Changes</button>
             </div>

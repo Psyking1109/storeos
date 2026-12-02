@@ -245,17 +245,21 @@ function computePurchase(data, ctx) {
     item.lineSubtotal = (item.qty || 0) * (item.unitCost || 0);
     subForeign += (item.qty || 0) * (item.unitCostForeign || 0);
     let itemTax = 0, costTax = 0;
-    if (!data.taxInclusive && item.taxLines && item.taxLines.length) {
+    // Prices that include tax: the tax is split out of the price (net = price ÷ (1 + rates)); the line total stays
+    const incl = !!data.taxInclusive && item.taxLines && item.taxLines.length;
+    const rates = incl ? item.taxLines.reduce((s, tl) => s + (Number(tl.rate) || 0), 0) : 0;
+    const net = incl ? item.lineSubtotal / (1 + rates / 100) : item.lineSubtotal;
+    if (item.taxLines && item.taxLines.length) {
       item.taxLines = item.taxLines.map(tl => {
-        const amt = item.lineSubtotal * (tl.rate / 100);
+        const amt = net * (tl.rate / 100);
         addTax(tl.taxCode, tl.taxName, amt, creditable(tl.taxCode));
         if (!creditable(tl.taxCode)) costTax += amt;
         itemTax += amt; return { ...tl, amount: amt };
       });
     }
-    item.taxAmount = itemTax; item.lineTotal = item.lineSubtotal + itemTax;
-    item._costTax = costTax;
-    totalTax += itemTax; subLKR += item.lineSubtotal;
+    item.taxAmount = itemTax; item.lineTotal = incl ? item.lineSubtotal : item.lineSubtotal + itemTax;
+    item._costTax = costTax; item._inclTax = incl ? itemTax : 0;
+    totalTax += itemTax; subLKR += net;
   }
 
   let landingTotal = 0, landedTotal = 0;
@@ -285,8 +289,9 @@ function computePurchase(data, ctx) {
   data.items = distributeLanding(data.items, data.landingCosts || []);
   // Non-claimable item tax is part of what the goods cost (older purchases: unchanged)
   for (const item of data.items) {
-    if (data.taxVersion >= 1 && item.qty) item.finalUnitCost += item._costTax / item.qty;
-    delete item._costTax;
+    if (item.qty && item._inclTax) item.finalUnitCost -= item._inclTax / item.qty;   // the price had the tax in it
+    if ((data.taxVersion >= 1 || item._inclTax) && item.qty) item.finalUnitCost += item._costTax / item.qty;
+    delete item._costTax; delete item._inclTax;
   }
   data.subtotalForeign = subForeign; data.subtotal = subLKR;
   data.taxAmount = totalTax; data.landingCostTotal = landingTotal;
@@ -607,6 +612,39 @@ router.put('/:id', async (req, res) => {
 //   not claimable  Dr the tax's cost account, and the goods' unit cost includes it
 // The purchase's own rows are posted again; payments stay. Goods already received get the new unit cost.
 // An extra cost paid directly (cash / bank) keeps its own rows: remove and re-add it to change it.
+// Work a purchase's taxes out again and post its own entries again (payments stay); the total must not change.
+// Used to make a tax claimable or not afterwards, and to fix purchases saved when prices that include tax
+// were not split (their tax showed 0). Allowed when locked, paid and received.
+async function repostTaxes(po, overrides, code, claimable) {
+  const items = po.items.map(plain);
+  const costs = (po.landingCosts || []).map(plain).map(c => {
+    if (code && c.kind && !paidDirect(c) && c.taxCode === code)
+      return { ...c, claimable, addToCost: c.kind === 'cost' ? c.addToCost : !claimable };   // worked out again
+    return { ...c, _frozen: true };
+  });
+  const data = { purchaseType: po.purchaseType, exchangeRate: po.exchangeRate, taxInclusive: po.taxInclusive, taxVersion: po.taxVersion || 0, paid: po.paid,
+    items, landingCosts: costs, claimOverrides: overrides };
+  const ctx = await purchaseContext();
+  const oldTotal = r2(po.total || 0);
+  const totals = computePurchase(data, ctx);
+  if (Math.abs(r2(data.total) - oldTotal) > 0.01) { const e = new Error(`The total would change (${oldTotal} → ${r2(data.total)}). Nothing was changed.`); e.status = 400; throw e; }
+  const rows = buildPurchaseLedger(po, totals, ctx);
+  for (const k of ['items', 'landingCosts', 'landedCostTotal', 'taxTotals', 'subtotal', 'taxAmount']) po[k] = data[k];
+  po.claimOverrides = overrides; po.markModified('claimOverrides'); po.markModified('landingCosts');
+  await po.save();
+  await Ledger.deleteMany({ sourceType: 'purchase', sourceId: po._id, narration: { $not: /^(stage|extra):/ }, description: { $not: /^Payment/ } });
+  await Ledger.insertMany(rows);
+  for (const it of po.items) {
+    const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
+    if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: it.finalUnitCost || it.unitCost } });
+  }
+  return po;
+}
+
+// PATCH a tax on this purchase claimable or not (a mistake in Tax Rates when it was saved). Body: { taxCode, claimable }
+//   claimable      Dr the tax account (claimed against tax on sales)
+//   not claimable  Dr the tax's cost account, and the goods' unit cost includes it
+// An extra cost paid directly (cash / bank) keeps its own rows: remove and re-add it to change it.
 router.patch('/:id/tax-claim', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
@@ -614,31 +652,18 @@ router.patch('/:id/tax-claim', async (req, res) => {
     if (!po) return res.status(404).json({ error: 'Not found' });
     const code = String(req.body.taxCode || '').trim(), claimable = req.body.claimable === true || req.body.claimable === 'true';
     if (!code || !(po.taxTotals || []).some(t => t.taxCode === code)) return res.status(400).json({ error: 'That tax is not on this purchase' });
-    const items = po.items.map(plain);
-    const costs = (po.landingCosts || []).map(plain).map(c => {
-      if (c.kind && !paidDirect(c) && c.taxCode === code)
-        return { ...c, claimable, addToCost: c.kind === 'cost' ? c.addToCost : !claimable };   // worked out again
-      return { ...c, _frozen: true };
-    });
-    const overrides = { ...(po.claimOverrides || {}), [code]: claimable };
-    const data = { purchaseType: po.purchaseType, exchangeRate: po.exchangeRate, taxInclusive: po.taxInclusive, taxVersion: po.taxVersion || 0, paid: po.paid,
-      items, landingCosts: costs, claimOverrides: overrides };
-    const ctx = await purchaseContext();
-    const oldTotal = r2(po.total || 0);
-    const totals = computePurchase(data, ctx);
-    if (Math.abs(r2(data.total) - oldTotal) > 0.01) return res.status(400).json({ error: `The total would change (${oldTotal} → ${r2(data.total)}). Nothing was changed.` });
-    const rows = buildPurchaseLedger(po, totals, ctx);
-    for (const k of ['items', 'landingCosts', 'landedCostTotal', 'taxTotals']) po[k] = data[k];
-    po.claimOverrides = overrides; po.markModified('claimOverrides'); po.markModified('landingCosts');
-    await po.save();
-    await Ledger.deleteMany({ sourceType: 'purchase', sourceId: po._id, narration: { $not: /^(stage|extra):/ }, description: { $not: /^Payment/ } });
-    await Ledger.insertMany(rows);
-    for (const it of po.items) {
-      const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
-      if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: it.finalUnitCost || it.unitCost } });
-    }
-    res.json(po);
-  } catch (err) { res.status(400).json({ error: err.message }); }
+    res.json(await repostTaxes(po, { ...(po.claimOverrides || {}), [code]: claimable }, code, claimable));
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+
+// PATCH work the taxes out again (e.g. prices that include tax, saved before they were split out)
+router.patch('/:id/recalc-taxes', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const po = await Purchase.findById(req.params.id);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    res.json(await repostTaxes(po, { ...(po.claimOverrides || {}) }));
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 // PATCH finalize: locks items and extra costs; payments and receipts stay allowed

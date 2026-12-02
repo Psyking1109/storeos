@@ -1463,7 +1463,7 @@ async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;
 function addProdToPO(p){const isImp=nPO.value.purchaseType==='import';nPO.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0});poSrch.value='';poSrchRes.value=[];calcPO();}
 function addTaxToPOLine(item,code){if(!code||item.taxLines.some(tl=>tl.taxCode===code))return;const tr=txRates.value.find(t=>t.code===code);if(!tr)return;item.taxLines.push({taxCode:tr.code,taxName:tr.name,rate:tr.rate,amount:0});calcPO();}
 function calcPO(){
-  if(!nPO.value||!nPO.value.items)return;const isImp=nPO.value.purchaseType==='import';const er=isImp?(nPO.value.exchangeRate||1):1;let subF=0,subL=0,totTax=0,lcTot=0;for(const item of nPO.value.items){if(isImp)item.unitCost=(item.unitCostForeign||0)*er;item.lineSubtotal=n(item.qty)*n(item.unitCost);subF+=(item.qty||0)*(item.unitCostForeign||0);let it=0;if(!nPO.value.taxInclusive&&item.taxLines?.length){item.taxLines=item.taxLines.map(tl=>{const a=n(item.lineSubtotal)*(n(tl.rate)/100);it+=a;return{...tl,amount:a};});}item.taxAmount=it;item.lineTotal=item.lineSubtotal+it;totTax+=it;subL+=item.lineSubtotal;}for(const lc of nPO.value.landingCosts){
+  if(!nPO.value||!nPO.value.items)return;const isImp=nPO.value.purchaseType==='import';const er=isImp?(nPO.value.exchangeRate||1):1;let subF=0,subL=0,totTax=0,lcTot=0;for(const item of nPO.value.items){if(isImp)item.unitCost=(item.unitCostForeign||0)*er;item.lineSubtotal=n(item.qty)*n(item.unitCost);subF+=(item.qty||0)*(item.unitCostForeign||0);let it=0;const incl=!!nPO.value.taxInclusive&&item.taxLines?.length;const net=incl?n(item.lineSubtotal)/(1+item.taxLines.reduce((s,tl)=>s+n(tl.rate),0)/100):n(item.lineSubtotal);if(item.taxLines?.length){item.taxLines=item.taxLines.map(tl=>{const a=net*(n(tl.rate)/100);it+=a;return{...tl,amount:a};});}item.taxAmount=it;item.lineTotal=incl?item.lineSubtotal:item.lineSubtotal+it;totTax+=it;subL+=net;}for(const lc of nPO.value.landingCosts){
     if(!lcDirect(lc))lcTot+=n(lc.amount);
   }poSpreadPreview(nPO.value.items,nPO.value.landingCosts);nPO.value.subtotalForeign=subF;nPO.value.subtotal=subL;nPO.value.taxAmount=totTax;nPO.value.landingCostTotal=lcTot;nPO.value.total=subL+totTax+lcTot;nPO.value.balance=nPO.value.total-(nPO.value.paid||0);}
 // Preview of how extra costs land in unit cost (server: distributeLanding)
@@ -2018,6 +2018,13 @@ function printDeliveryNote(inv,dn){
 // Purchases list: paid / partial / unpaid from what is paid; Completed = goods received and nothing owed
 const poPayState=p=>n(p.total)>0&&n(p.total)-n(p.paid)<=0.009?'paid':n(p.paid)>0?'partial':'unpaid';
 const poDone=p=>!!p.goodsReceived&&poPayState(p)==='paid';
+// Prices that include tax, saved before the tax was split out of them: their tax shows 0 — work it out again
+const poNeedsTaxRecalc=po=>!!po&&!!po.taxInclusive&&!(n(po.taxAmount)>0)&&(po.items||[]).some(i=>(i.taxLines||[]).length);
+async function recalcPoTaxes(){
+  if(!confirm('Work out the taxes on this purchase again?\n\nThe prices include tax, so the tax is split out of them. The total, payments and the supplier\'s balance stay the same.'))return;
+  saving.value=true;
+  try{poDet.value=await api('PATCH','/purchases/'+poDet.value._id+'/recalc-taxes');loadPOs();}catch(e){alert(e.message);}
+  saving.value=false;}
 // A tax on this purchase claimable or not (fixing a mistake in Tax Rates afterwards)
 async function setPoTaxClaim(t){
   const to=!t.claimable;
@@ -2069,8 +2076,10 @@ function calcPoDet(){try{
     item.lineSubtotal=n(item.qty)*n(item.unitCost);
     subF+=(item.qty||0)*(item.unitCostForeign||0);
     let it=0;
-    if(item.taxLines?.length){item.taxLines=item.taxLines.map(tl=>{const a=n(item.lineSubtotal)*(n(tl.rate)/100);it+=a;return{...tl,amount:a};});}
-    item.taxAmount=it;item.lineTotal=item.lineSubtotal+it;totTax+=it;subL+=item.lineSubtotal;
+    // prices that include tax: the tax is split out of the price (as the server does)
+    const incl=!!poDet.value.taxInclusive&&item.taxLines?.length;const net=incl?n(item.lineSubtotal)/(1+item.taxLines.reduce((s,tl)=>s+n(tl.rate),0)/100):n(item.lineSubtotal);
+    if(item.taxLines?.length){item.taxLines=item.taxLines.map(tl=>{const a=net*(n(tl.rate)/100);it+=a;return{...tl,amount:a};});}
+    item.taxAmount=it;item.lineTotal=incl?item.lineSubtotal:item.lineSubtotal+it;totTax+=it;subL+=net;
   }
   for(const lc of poDet.value.landingCosts){
     if(!lc.kind&&lc.currency&&lc.currency!=='LKR'&&lc.amountForeign)lc.amount=lc.amountForeign*er;
@@ -2426,7 +2435,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
