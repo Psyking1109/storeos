@@ -20,9 +20,9 @@ const owed = po => r2((po.total || 0) - (po.paid || 0));
 router.get('/:id/open-purchases', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
-    const list = (await Purchase.find({ supplier: req.params.id }).select('purchaseNo date total paid status').lean())
+    const list = (await Purchase.find({ supplier: req.params.id }).select('purchaseNo supplierBillNo date total paid status').lean())
       .filter(po => owed(po) > 0.004).sort((a, b) => new Date(a.date) - new Date(b.date));
-    res.json(list.map(po => ({ _id: po._id, purchaseNo: po.purchaseNo, date: po.date, total: po.total, paid: po.paid || 0, balance: owed(po) })));
+    res.json(list.map(po => ({ _id: po._id, purchaseNo: po.purchaseNo, supplierBillNo: po.supplierBillNo || '', date: po.date, total: po.total, paid: po.paid || 0, balance: owed(po) })));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -54,7 +54,9 @@ router.post('/:id/payments', async (req, res) => {
       const po = await Purchase.findById(a.purchase);
       if (!po || String(po.supplier) !== String(sup._id)) return res.status(400).json({ error: `That purchase order is not one of ${sup.name}'s` });
       if (amount > owed(po) + 0.004) return res.status(400).json({ error: `${po.purchaseNo} has only ${owed(po).toFixed(2)} left to pay` });
-      parts.push([po, amount]);
+      const billNo = String(a.billNo || '').trim() || po.supplierBillNo || '';
+      if (!billNo) return res.status(400).json({ error: `Enter the supplier's bill number for ${po.purchaseNo}` });
+      parts.push([po, amount, billNo]);
     }
     if (!parts.length) return res.status(400).json({ error: 'Choose the purchase orders this payment is for' });
     const total = r2(parts.reduce((s, [, x]) => s + x, 0));
@@ -68,8 +70,8 @@ router.post('/:id/payments', async (req, res) => {
         history: [{ date: new Date(), action: 'created', note: `Supplier payment — ${sup.name}` }] });
       chequeId = chq._id;
     }
-    for (const [po, amount] of parts)
-      await payPurchase(po, { amount, date, paymentMode: mode, cashAccount: b.cashAccount, bankAccount: b.bankAccount, reference: chequeNo || String(b.reference || ''),
+    for (const [po, amount, billNo] of parts)
+      await payPurchase(po, { amount, date, billNo, paymentMode: mode, cashAccount: b.cashAccount, bankAccount: b.bankAccount, reference: chequeNo || String(b.reference || ''),
         chequeId, description: mode === 'cheque' ? `Cheque #${chequeNo} (${bank.name})` : 'Payment' });
     res.status(201).json({ supplier: sup.name, total, paid: parts.map(([po, amount]) => ({ purchaseNo: po.purchaseNo, amount })), chequeId });
   } catch (err) { res.status(400).json({ error: err.message }); }

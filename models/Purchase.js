@@ -62,6 +62,7 @@ const paymentStageSchema = new mongoose.Schema({
   cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
   bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
   cheque:      { type: mongoose.Schema.Types.ObjectId, ref: 'Cheque' },   // cheque written, or third-party cheque endorsed
+  billNo:      { type: String, default: '' },   // the supplier's bill / invoice number this payment is for
 }, { _id: true, timestamps: true });
 
 const purchaseSchema = new mongoose.Schema({
@@ -81,9 +82,12 @@ const purchaseSchema = new mongoose.Schema({
   receipts: [{
     date:  { type: Date, default: Date.now },
     note:  { type: String, default: '' },
+    billNo:{ type: String, default: '' },   // the supplier's bill / invoice number the goods came with
     lines: [{ lineIndex: { type: Number, required: true }, qty: { type: Number, required: true }, _id: false }],
   }],
-  isFinalized:     { type: Boolean, default: false },  // locks items and extra costs (payments/receipts still allowed)
+  isFinalized:     { type: Boolean, default: false },
+  // The supplier's own bill / invoice number (required when goods arrive or a payment is made)
+  supplierBillNo:  { type: String, default: '', trim: true },  // locks items and extra costs (payments/receipts still allowed)
   landingTaxTotal: { type: Number, default: 0 },
   subtotalForeign: { type: Number, default: 0 },
   subtotal:      { type: Number, default: 0 },

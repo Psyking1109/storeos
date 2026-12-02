@@ -84,6 +84,19 @@ router.delete('/:id', requireAuth, requirePermission('taxRates'), async (req, re
 
 // ── DYNAMIC TAX REPORT ──────────────────────────────────────────────────────
 // Returns per-tax breakdown for ALL user-defined taxes (no hardcoded VAT/SSCL/PAL)
+// Purchase tax per code, per purchase: the purchase's tax totals (item taxes and import taxes entered as extra
+// costs, worked out when it was saved); older purchases without them: their item tax lines
+async function purchaseTaxes(match) {
+  const pos = await Purchase.find({ ...match, status: { $ne: 'draft' } }).select('purchaseNo supplierName date total taxTotals items.taxLines').lean();
+  return pos.map(p => {
+    const by = {};
+    const list = (p.taxTotals || []).length ? p.taxTotals : (p.items || []).flatMap(i => i.taxLines || []);
+    for (const t of list) if (t && t.taxCode) by[t.taxCode] = (by[t.taxCode] || 0) + (Number(t.amount) || 0);
+    return { p, by };
+  });
+}
+const sumByCode = rows => { const m = {}; for (const { by } of rows) for (const [c, a] of Object.entries(by)) m[c] = (m[c] || 0) + a; return m; };
+
 router.get('/report', requireAuth, requirePermission('taxReport'), async (req, res) => {
   try {
     const { from, to } = req.query;
@@ -110,17 +123,8 @@ router.get('/report', requireAuth, requirePermission('taxReport'), async (req, r
       { $project: { totalAmount: 1, taxName: 1, invoiceCount: { $size: '$invoiceCount' } } }
     ]);
 
-    // Get all purchase tax lines grouped by taxCode
-    const purByTax = await Purchase.aggregate([
-      { $match: { ...df, status: { $ne: 'draft' } } },
-      { $unwind: '$items' },
-      { $unwind: { path: '$items.taxLines', preserveNullAndEmptyArrays: false } },
-      { $group: {
-        _id: '$items.taxLines.taxCode',
-        totalAmount: { $sum: '$items.taxLines.amount' },
-        taxName:     { $first: '$items.taxLines.taxName' }
-      }}
-    ]);
+    // Purchase tax by code (item taxes and import taxes)
+    const purSum = sumByCode(await purchaseTaxes(df));
 
     // Build per-tax summary
     const outputTaxes = [];
@@ -128,19 +132,20 @@ router.get('/report', requireAuth, requirePermission('taxReport'), async (req, r
     const irdPositions = [];
 
     const invMap = Object.fromEntries(invByTax.map(t => [t._id, t]));
-    const purMap = Object.fromEntries(purByTax.map(t => [t._id, t]));
 
     for (const tax of taxRates) {
       const invAmt = invMap[tax.code]?.totalAmount || 0;
-      const purAmt = purMap[tax.code]?.totalAmount || 0;
+      const purAmt = purSum[tax.code] || 0;
       const invCnt = invMap[tax.code]?.invoiceCount || 0;
 
       // Show ALL taxes regardless of whether they have amounts yet
       if (tax.type === 'output' || tax.type === 'both') {
         outputTaxes.push({ code: tax.code, name: tax.name, rate: tax.rate, amount: invAmt, invoiceCount: invCnt, creditable: tax.creditable });
       }
-      if (tax.type === 'input' || tax.type === 'both') {
-        inputTaxes.push({ code: tax.code, name: tax.name, rate: tax.rate, amount: purAmt, creditable: tax.creditable });
+      // a tax set up for sales only still shows here when purchases paid it, so no purchase tax is left out
+      if (tax.type === 'input' || tax.type === 'both' || Math.abs(purAmt) > 0.004) {
+        inputTaxes.push({ code: tax.code, name: tax.name, rate: tax.rate, amount: purAmt, creditable: tax.creditable,
+          setForSalesOnly: !(tax.type === 'input' || tax.type === 'both') });
       }
       // IRD position for each creditable tax
       if (tax.creditable) {
@@ -202,20 +207,9 @@ router.get('/detail/:code', requireAuth, requirePermission('taxReport', 'monthly
       { $sort: { date: -1 } }
     ]);
 
-    const purchases = await Purchase.aggregate([
-      { $match: { ...df, status: { $ne: 'draft' }, 'items.taxLines.taxCode': code } },
-      { $project: {
-        purchaseNo: 1, supplierName: 1, date: 1, total: 1,
-        taxAmount: {
-          $reduce: {
-            input: { $reduce: { input: '$items', initialValue: [], in: { $concatArrays: ['$$value', '$$this.taxLines'] } } },
-            initialValue: 0,
-            in: { $cond: [{ $eq: ['$$this.taxCode', code] }, { $add: ['$$value', '$$this.amount'] }, '$$value'] }
-          }
-        }
-      }},
-      { $sort: { date: -1 } }
-    ]);
+    const purchases = (await purchaseTaxes(df)).filter(x => Math.abs(x.by[code] || 0) > 0.004)
+      .map(({ p, by }) => ({ _id: p._id, purchaseNo: p.purchaseNo, supplierName: p.supplierName, date: p.date, total: p.total, taxAmount: by[code] }))
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
 
     res.json({
       code,
@@ -243,14 +237,9 @@ router.get('/monthly', requireAuth, requirePermission('monthlyTax'), async (req,
       }}
     ]);
 
-    const purMonthly = await Purchase.aggregate([
-      { $match: { status: { $ne: 'draft' }, date: { $gte: new Date(y,0,1), $lte: new Date(y,11,31,23,59,59) } } },
-      { $unwind: '$items' }, { $unwind: '$items.taxLines' },
-      { $group: {
-        _id: { month: { $month: '$date' }, code: '$items.taxLines.taxCode' },
-        amount: { $sum: '$items.taxLines.amount' }
-      }}
-    ]);
+    const purMonthly = [];
+    for (const { p, by } of await purchaseTaxes({ date: { $gte: new Date(y,0,1), $lte: new Date(y,11,31,23,59,59) } }))
+      for (const [code, amount] of Object.entries(by)) purMonthly.push({ _id: { month: new Date(p.date).getMonth() + 1, code }, amount });
 
     const invSales = await Invoice.aggregate([
       { $match: { ...SALES_DOCS, date: { $gte: new Date(y,0,1), $lte: new Date(y,11,31,23,59,59) } } },
@@ -265,7 +254,7 @@ router.get('/monthly', requireAuth, requirePermission('monthlyTax'), async (req,
     const invMap  = {};
     for (const r of invMonthly) invMap[`${r._id.month}_${r._id.code}`] = r.amount;
     const purMap  = {};
-    for (const r of purMonthly) purMap[`${r._id.month}_${r._id.code}`] = r.amount;
+    for (const r of purMonthly) purMap[`${r._id.month}_${r._id.code}`] = (purMap[`${r._id.month}_${r._id.code}`] || 0) + r.amount;
     const salesMap = Object.fromEntries(invSales.map(r => [r._id, r]));
     const purchMap = Object.fromEntries(purTotals.map(r => [r._id, r]));
 

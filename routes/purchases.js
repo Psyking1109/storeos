@@ -23,6 +23,10 @@ function stagePaymentError(p) {
   return null;
 }
 async function payPurchase(po, p) {
+  // the supplier's bill number is required for every payment (the PO's own one is used if it has one)
+  const billNo = String(p.billNo || '').trim() || po.supplierBillNo || '';
+  if (!billNo) { const e = new Error(`Enter the supplier's bill number for ${po.purchaseNo}`); e.status = 400; throw e; }
+  if (!po.supplierBillNo) po.supplierBillNo = billNo;
   const amount = Number(p.amount);
   const date = p.date ? new Date(p.date) : new Date();
   // Older POs kept an up-front payment in `paid` without a stage; keep it once stages take over
@@ -30,7 +34,7 @@ async function payPurchase(po, p) {
     po.paymentStages.push({ date: po.date, amount: po.paid, paymentMode: po.paymentMode || 'cash', description: 'Paid when PO was created' });
 
   const stage = po.paymentStages.create({ date, amount, paymentMode: p.paymentMode || 'cash',
-    reference: p.reference || '', description: p.description || '' });
+    reference: p.reference || '', description: p.description || '', billNo });
   let account = 'Cash', accountType = 'cash';
   if (p.paymentMode === 'bank') {
     const acc = await BankAccount.findByIdAndUpdate(p.bankAccount, { $inc: { currentBalance: -amount } });
@@ -196,6 +200,9 @@ router.get('/', async (req, res) => {
     if (status)       q.status = status;
     if (supplier)     q.supplier = supplier;
     if (purchaseType) q.purchaseType = purchaseType;
+    // Purchases → Open / Finalized filter (items locked or not)
+    if (req.query.isFinalized === 'true') q.isFinalized = true;
+    else if (req.query.isFinalized === 'false') q.isFinalized = { $ne: true };
     if (from || to) { q.date = {}; if (from) q.date.$gte = new Date(from); if (to) { const d = new Date(to); d.setHours(23,59,59); q.date.$lte = d; } }
     const purchases = await Purchase.find(q).populate('supplier', 'name').sort({ date: -1 });
     res.json(purchases);
@@ -312,6 +319,8 @@ router.post('/', async (req, res) => {
     if (!data.supplier) delete data.supplier;
     if (!Array.isArray(data.items) || !data.items.length) return res.status(400).json({ error: 'Add at least one item' });
     const upFront = Number(data.paid) || 0;
+    data.supplierBillNo = String(data.supplierBillNo || '').trim();
+    if (upFront > 0 && !data.supplierBillNo) return res.status(400).json({ error: 'Enter the supplier\'s bill number (required when you pay)' });
     if (upFront > 0) {
       const pe = stagePaymentError({ amount: upFront, paymentMode: data.paymentMode, cashAccount: data.cashAccount, bankAccount: data.bankAccount, reference: data.chequeNo || data.paymentReference });
       if (pe) return res.status(400).json({ error: pe });
@@ -352,7 +361,7 @@ router.patch('/:id/payment', async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const po = await Purchase.findById(req.params.id);
     if (!po) return res.status(404).json({ error: 'Not found' });
-    const p = { amount, paymentMode, cashAccount, bankAccount, reference: chequeNo || '', chequeDate: req.body.chequeDate, date, description: 'Payment' };
+    const p = { amount, paymentMode, cashAccount, bankAccount, reference: chequeNo || '', chequeDate: req.body.chequeDate, date, description: 'Payment', billNo: req.body.billNo };
     const pe = stagePaymentError(p);
     if (pe) return res.status(400).json({ error: pe });
     res.json(await payPurchase(po, p));
@@ -429,6 +438,8 @@ router.post('/:id/receipts', async (req, res) => {
       return res.status(400).json({ error: 'This older purchase added its stock when it was created, so goods can\'t be received again.' });
     const lines = (req.body.lines || []).map(l => ({ lineIndex: Number(l.lineIndex), qty: Number(l.qty) })).filter(l => l.qty);
     if (!lines.length) return res.status(400).json({ error: 'Enter a quantity for at least one item' });
+    const billNo = String(req.body.billNo || '').trim() || po.supplierBillNo || '';
+    if (!billNo) return res.status(400).json({ error: 'Enter the supplier\'s bill number the goods came with' });
 
     const want = {};
     for (const l of lines) {
@@ -451,7 +462,8 @@ router.post('/:id/receipts', async (req, res) => {
           ? { $set: { costPrice: it.finalUnitCost || it.unitCost } }
           : { $inc: { stock: l.qty }, $set: { costPrice: it.finalUnitCost || it.unitCost } });
     }
-    po.receipts.push({ date: req.body.date ? new Date(req.body.date) : new Date(), note: req.body.note || '', lines });
+    po.receipts.push({ date: req.body.date ? new Date(req.body.date) : new Date(), note: req.body.note || '', billNo, lines });
+    if (!po.supplierBillNo) po.supplierBillNo = billNo;
     po.markModified('items');
     await po.save();
     res.json(po);

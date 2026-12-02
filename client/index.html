@@ -108,8 +108,9 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
 .al-i{background:rgba(77,157,224,.12);border:1px solid rgba(77,157,224,.3);color:var(--blu)}
 .al-w{background:rgba(240,165,0,.1);border:1px solid rgba(240,165,0,.3);color:var(--acc)}
 .tb{background:var(--bg);border:1px solid var(--brd);border-radius:var(--r);padding:12px}
-.tr{display:flex;justify-content:space-between;align-items:center;padding:3px 0;font-size:13px}
-.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-weight:700;font-size:15px}
+/* totals rows (divs); a table cell with .tr is just right-aligned (below) */
+div.tr{display:flex;justify-content:space-between;align-items:center;padding:3px 0;font-size:13px}
+div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-weight:700;font-size:15px}
 .txbadge{display:inline-flex;align-items:center;gap:4px;background:rgba(240,165,0,.1);border:1px solid rgba(240,165,0,.25);border-radius:4px;padding:2px 7px;font-size:11px;font-family:var(--fm);color:var(--acc);margin:2px}
 .txbadge .rm{color:var(--red);margin-left:3px;cursor:pointer;font-weight:700}
 .ibb{background:linear-gradient(135deg,rgba(77,157,224,.1),rgba(157,127,227,.1));border:1px solid rgba(77,157,224,.3);border-radius:var(--r);padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--blu)}
@@ -563,7 +564,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <thead><tr><th>PO No.</th><th>Type</th><th>Supplier</th><th>Date</th><th style="text-align:right">Total</th><th style="text-align:right">Paid</th><th style="text-align:right">Balance</th><th>Goods</th><th>Payment</th><th>State</th><th></th></tr></thead>
       <tbody>
         <tr v-for="p in pos" :key="p._id" :style="!p.isFinalized?'background:rgba(240,165,0,.025);':''">
-          <td><span class="mn ca fw" style="cursor:pointer;text-decoration:underline;text-underline-offset:3px" @click="openPODetail(p)">{{p.purchaseNo}}</span><div v-if="!p.isFinalized" style="font-size:9px;color:var(--acc);font-family:var(--fm)">OPEN</div></td>
+          <td><span class="mn ca fw" style="cursor:pointer;text-decoration:underline;text-underline-offset:3px" @click="openPODetail(p)">{{p.purchaseNo}}</span><div v-if="p.supplierBillNo" style="font-size:10px;color:var(--tx3)">Bill {{p.supplierBillNo}}</div><div v-if="!p.isFinalized" style="font-size:9px;color:var(--acc);font-family:var(--fm)">OPEN</div></td>
           <td><span class="badge" :class="p.purchaseType==='import'?'bimp':'bloc'" style="font-size:9px">{{p.purchaseType}}</span></td>
           <td style="color:var(--txt)">{{p.supplierName||'—'}}</td>
           <td class="mn cm" style="font-size:12px">{{fd(p.date)}}</td>
@@ -1300,6 +1301,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
               <td style="padding:10px 14px;border-bottom:1px solid var(--brd)">
                 <div style="font-weight:600;color:var(--txt)">{{t.name}}</div>
                 <div style="font-size:10px;color:var(--tx3);font-family:var(--fm);margin-top:2px">{{t.code}} &mdash; {{t.creditable?'Creditable':'Non-creditable'}}</div>
+                <div v-if="t.setForSalesOnly||!t.creditable" style="font-size:10px;color:var(--org);margin-top:2px">{{t.setForSalesOnly?'Set for sales only in Tax Rates, but purchases paid it. ':''}}{{!t.creditable?'Not claimable: it went into the cost of the goods. To claim it, tick Claimable in Setup → Tax Rates.':''}}</div>
               </td>
               <td style="padding:10px 14px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);color:var(--tx2)">{{t.rate}}%</td>
               <td style="padding:10px 14px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);font-weight:700;font-size:14px;color:var(--blu)">{{f(t.amount)}}</td>
@@ -2764,6 +2766,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <span v-if="payExtra.length" style="font-size:12px" :class="payFirstPart>0?'':'cr'">Part 1 ({{payMode==='cheque'?'cheque':payMode==='bank'?'bank transfer':'cash'}}): <b class="mn">{{f(payFirstPart)}}</b> — what's left of the {{f(payAmt)}}</span>
         </div>
       </template>
+      <div class="fl" v-if="payDoc&&!payDoc.invoiceNo"><label>Supplier Bill No. *</label><input v-model="payBillNo" class="fc" placeholder="the supplier's bill this pays"/></div>
       <div class="fl"><label>Date</label><input v-model="payDate" type="date" class="fc"/></div>
     </div></div>
     <div class="mf"><button class="btn btn-o" @click="mPay=false">Cancel</button><button class="btn btn-p" @click="savePay" :disabled="saving">Record Payment</button></div>
@@ -3473,6 +3476,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div v-for="po in sp.pos" :key="po._id" class="sp-po" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
         <input type="checkbox" :checked="n(po.pay)>0" @change="po.pay=$event.target.checked?po.balance:'';sp.amount=spTotal"/>
         <span style="flex:1;font-size:13px"><span class="mn ca">{{po.purchaseNo}}</span> <span style="color:var(--tx3);font-size:11px">{{fd(po.date)}}</span> · owes {{f(po.balance)}}</span>
+        <input v-model="po.billNo" class="fc sp-bill" style="width:130px" placeholder="Supplier bill no. *" :title="'The supplier\'s bill number for '+po.purchaseNo"/>
         <input v-model="po.pay" type="number" step="0.01" class="fc" style="width:130px" @input="sp.amount=spTotal" placeholder="0.00"/>
       </div>
       <div style="text-align:right;margin-top:8px;font-size:13px">Paying <strong class="mn ca">{{f(spTotal)}}</strong></div>
@@ -3671,6 +3675,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div style="display:grid;grid-template-columns:1fr 300px;gap:16px;margin-top:14px">
         <div>
           <div class="fr" style="margin-bottom:10px">
+            <div class="fl"><label>Supplier Bill No.{{+nPO.paid>0?' *':''}}</label><input v-model="nPO.supplierBillNo" class="fc" placeholder="their bill / invoice no."/></div>
             <div class="fl"><label>Payment Made</label><input v-model="nPO.paid" type="number" step="0.01" class="fc" @input="calcPO" @blur="nPO.paid=+nPO.paid||0"/></div>
             <div class="fl"><label>Payment Mode</label><select v-model="nPO.paymentMode" class="fc"><option value="cash">Cash</option><option value="bank">Bank Transfer</option><option value="cheque">Cheque</option></select></div>
           </div>
@@ -3767,7 +3772,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
           <span class="badge" :class="poDet.purchaseType==='import'?'bimp':'bloc'" style="font-size:10px">{{poDet.purchaseType}}</span>
           <span class="badge" :class="poDet.isFinalized?'bpaid':'bpend'" style="font-size:10px">{{poDet.isFinalized?'Items locked':'Open'}}</span>
         </div>
-        <div style="font-size:12px;color:var(--tx2);margin-top:3px">{{poDet.supplierName||'No Supplier'}} &mdash; {{fd(poDet.date)}}</div>
+        <div style="font-size:12px;color:var(--tx2);margin-top:3px">{{poDet.supplierName||'No Supplier'}} &mdash; {{fd(poDet.date)}}<span v-if="poDet.supplierBillNo"> &mdash; Supplier bill <strong class="mn">{{poDet.supplierBillNo}}</strong></span></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button v-if="!poDet.isFinalized" class="btn btn-o btn-sm" @click="finalizePO">Lock items</button>
@@ -3809,6 +3814,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
                 </div>
                 <div class="fl"><label>Reference</label><input v-model="newStage.reference" class="fc" placeholder="TT ref / cheque no."/></div>
               </div>
+              <div class="fl"><label>Supplier Bill No. *</label><input v-model="newStage.billNo" class="fc" placeholder="the supplier's bill this pays"/></div>
               <div class="fl"><label>Description</label><input v-model="newStage.description" class="fc" placeholder="e.g. TT Payment, Advance, Final Balance"/></div>
               <div class="fl" v-if="newStage.paymentMode==='cash'"><label>Cash Account *</label>
                 <select v-model="newStage.cashAccount" class="fc">
@@ -3842,7 +3848,7 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <div style="border:1px solid var(--brd2);border-radius:var(--r)">
           <div v-for="(t,ti) in poDet.taxTotals" :key="ti" style="display:flex;gap:10px;padding:7px 12px;border-bottom:1px solid var(--brd);font-size:13px">
             <span style="flex:1">{{t.taxName||t.taxCode||'Tax'}}</span>
-            <span style="font-size:11px" :class="t.claimable?'cg':'cm'">{{t.claimable?'Claimable':'Not claimable'}}</span>
+            <span style="font-size:11px" :class="t.claimable?'cg':'cm'" :title="t.claimable?'Goes to the tax account, claimed against tax on sales':'Added to the cost of the goods. To claim it, tick Claimable for this tax in Setup → Tax Rates (from then on)'">{{t.claimable?'Claimable — to its tax account':'Not claimable — in the cost of goods'}}</span>
             <span class="mn fw" style="width:110px;text-align:right">{{f(t.amount)}}</span>
           </div>
         </div>
@@ -3926,11 +3932,12 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
         <thead><tr><th style="text-align:left">Item</th><th style="text-align:right">Ordered</th><th style="text-align:right">Already received</th><th style="text-align:right">Receive now</th></tr></thead>
         <tbody>
           <tr v-for="l in recvLines" :key="l.lineIndex">
-            <td>{{l.productName}}</td><td class="mn tr">{{l.ordered}}</td><td class="mn tr">{{l.received}}</td>
-            <td class="tr"><input v-model="l.now" type="number" min="0" :max="l.ordered-l.received" step="0.01" class="fc" style="width:100px;text-align:right" :disabled="l.received>=l.ordered"/></td>
+            <td>{{l.productName}}</td><td class="mn" style="text-align:right">{{l.ordered}}</td><td class="mn" style="text-align:right">{{l.received}}</td>
+            <td style="text-align:right"><input v-model="l.now" type="number" min="0" :max="l.ordered-l.received" step="0.01" class="fc" style="width:100px;text-align:right" :disabled="l.received>=l.ordered"/></td>
           </tr>
         </tbody>
       </table>
+      <div class="fr"><div class="fl"><label>Supplier Bill No. *</label><input v-model="recvBillNo" class="fc" placeholder="the bill the goods came with"/></div></div>
       <div class="fr"><div class="fl"><label>Date</label><input v-model="recvDate" type="date" class="fc"/></div><div class="fl"><label>Note</label><input v-model="recvNote" class="fc" placeholder="e.g. first truck"/></div></div>
     </div>
     <div class="mf"><button class="btn btn-o" @click="mReceive=false">Cancel</button><button class="btn btn-p" @click="saveReceive" :disabled="saving">{{saving?'Saving…':'Save'}}</button></div>

@@ -1350,7 +1350,7 @@ function setInvDelivery(mode){nInv.value.delivery=mode;}
 const mSupPay=ref(false),sp=ref({s:{},pos:[]});
 const spTotal=computed(()=>Math.round((sp.value.pos||[]).reduce((t,p)=>t+n(p.pay),0)*100)/100);
 function openSupPay(s){sp.value={s,date:today,amount:'',paymentMode:'cheque',cashAccount:'',bankAccount:'',chequeNo:'',chequeDate:'',pos:[],loading:true};mErr.value='';loadCas();loadBaccs();mSupPay.value=true;
-  api('GET','/suppliers/'+s._id+'/open-purchases').then(l=>{sp.value.pos=(l||[]).map(p=>({...p,pay:''}));}).catch(e=>{mErr.value=e.message;}).finally(()=>{sp.value.loading=false;});}
+  api('GET','/suppliers/'+s._id+'/open-purchases').then(l=>{sp.value.pos=(l||[]).map(p=>({...p,pay:'',billNo:p.supplierBillNo||''}));}).catch(e=>{mErr.value=e.message;}).finally(()=>{sp.value.loading=false;});}
 // typed amount → oldest POs first
 function spFill(){let left=n(sp.value.amount);for(const p of sp.value.pos){const t=Math.min(Math.max(left,0),p.balance);p.pay=t>0?Math.round(t*100)/100:'';left-=t;}}
 async function saveSupPay(){const x=sp.value;
@@ -1358,10 +1358,11 @@ async function saveSupPay(){const x=sp.value;
   if(x.paymentMode!=='cash'&&!x.bankAccount){mErr.value=x.paymentMode==='cheque'?'Choose the bank account the cheque is drawn on':'Select the bank account';return;}
   if(x.paymentMode==='cheque'&&!String(x.chequeNo||'').trim()){mErr.value='Enter the cheque number';return;}
   for(const p of x.pos)if(n(p.pay)>p.balance+0.004){mErr.value=p.purchaseNo+' owes only '+f(p.balance);return;}
+  for(const p of x.pos)if(n(p.pay)>0&&!String(p.billNo||'').trim()){mErr.value='Enter the supplier\'s bill number for '+p.purchaseNo;return;}
   if(n(x.amount)>spTotal.value+0.004){mErr.value='The amount is more than the POs owe ('+f(spTotal.value)+'). Supplier advances are not handled here.';return;}
   saving.value=true;mErr.value='';
   try{await api('POST','/suppliers/'+x.s._id+'/payments',{date:x.date,paymentMode:x.paymentMode,cashAccount:x.cashAccount||undefined,bankAccount:x.bankAccount||undefined,
-      chequeNo:x.chequeNo,chequeDate:x.chequeDate||undefined,allocations:x.pos.filter(p=>n(p.pay)>0).map(p=>({purchase:p._id,amount:n(p.pay)}))});
+      chequeNo:x.chequeNo,chequeDate:x.chequeDate||undefined,allocations:x.pos.filter(p=>n(p.pay)>0).map(p=>({purchase:p._id,amount:n(p.pay),billNo:String(p.billNo||'').trim()}))});
     mSupPay.value=false;loadSupps();loadCas();loadBaccs();}catch(e){mErr.value=e.message;}
   saving.value=false;}
 // ── Money in a bank to link to bills later (Banking → "+ Money to link", "To link") ──
@@ -1477,7 +1478,8 @@ function poSpreadPreview(items,lcs){
   items.forEach((item,k)=>{item.landingCostShare=sh[k];item.finalUnitCost=(item.unitCost||0)+(item.qty?sh[k]/item.qty:0);});
 }
 function openNewPO(type){nPO.value=fPO(type);poSrch.value='';poSrchRes.value=[];mErr.value='';loadSupps();loadTxRates();loadCas();loadBaccs();mPO.value=true;}
-async function savePO(){if(!nPO.value.items.length){mErr.value='Add at least one item';return;}if(+nPO.value.paid>0){const pe=payAccountErr(nPO.value.paymentMode,nPO.value.cashAccount,nPO.value.bankAccount,nPO.value.chequeNo,'out');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/purchases',nPO.value);mPO.value=false;loadPOs();}catch(e){mErr.value=e.message;}saving.value=false;}
+async function savePO(){if(!nPO.value.items.length){mErr.value='Add at least one item';return;}
+  if(+nPO.value.paid>0&&!String(nPO.value.supplierBillNo||'').trim()){mErr.value='Enter the supplier\'s bill number (required when you pay)';return;}if(+nPO.value.paid>0){const pe=payAccountErr(nPO.value.paymentMode,nPO.value.cashAccount,nPO.value.bankAccount,nPO.value.chequeNo,'out');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/purchases',nPO.value);mPO.value=false;loadPOs();}catch(e){mErr.value=e.message;}saving.value=false;}
 // Opening balance: + they owe us, − we owe them (an advance / credit). Dated when it was brought forward.
 function openCust(c){
   eCust.value=c?{...c,openingBalance:n(c.openingBalance),openingBalanceDate:c.openingBalanceDate?ymd(new Date(c.openingBalanceDate)):(c.createdAt?ymd(new Date(c.createdAt)):today)}
@@ -1693,7 +1695,8 @@ async function delExp(id){if(!confirm('Delete expense?'))return;try{await api('D
 // Invoice Pay in several parts: Amount is the total; part 1 (Payment Mode) is what's left after the others
 const payExtra=ref([]);
 const payFirstPart=computed(()=>Math.round((n(payAmt.value)-payExtra.value.reduce((s,x)=>s+n(x.amount),0))*100)/100);
-function openPay(doc,type){payExtra.value=[];payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
+const payBillNo=ref('');
+function openPay(doc,type){payBillNo.value=doc&&doc.supplierBillNo||'';payExtra.value=[];payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
 async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return;}
   if(payDoc.value&&payDoc.value.invoiceNo&&payExtra.value.length){
     if(!(payFirstPart.value>0)){alert('Part 1 must be more than 0: Amount is the total of all parts');return;}
@@ -1707,7 +1710,8 @@ async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return
     try{await api('PATCH','/invoices/'+payDoc.value._id+'/payment',{payments,date:payDate.value});mPay.value=false;loadInvs();}catch(e){alert(e.message);}
     saving.value=false;return;
   }const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}
-  if(!payDoc.value?.invoiceNo&&payMode.value==='cheque'&&!payBankAcc.value){alert('Choose the bank account the cheque is drawn on');return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
+  if(!payDoc.value?.invoiceNo&&payMode.value==='cheque'&&!payBankAcc.value){alert('Choose the bank account the cheque is drawn on');return;}
+  if(!payDoc.value?.invoiceNo&&!String(payBillNo.value||'').trim()){alert('Enter the supplier\'s bill number this payment is for');return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value,billNo:payDoc.value.invoiceNo?undefined:String(payBillNo.value||'').trim()});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
 // Bank accounts carry the bank's own figures: current balance (negative = overdrawn), overdraft approved,
 // total holds, unrealized cheques; available = current + overdraft approved − holds − unrealized cheques.
 function openBAcc(a){
@@ -2095,7 +2099,7 @@ function poDetAddTaxToItem(item,code){
 function openPODetail(po){
   poDet.value={...po};poPayOpen.value=false;
   const today2=ymd(new Date());
-  newStage.value={amount:0,date:today2,paymentMode:'bank',description:'',reference:'',cashAccount:'',bankAccount:''};
+  newStage.value={amount:0,date:today2,paymentMode:'bank',description:'',reference:'',cashAccount:'',bankAccount:'',billNo:po.supplierBillNo||''};
   loadCas();loadBaccs();
   mPODetail.value=true;
 }
@@ -2103,6 +2107,7 @@ async function savePayStage(){
   if(!newStage.value.amount||newStage.value.amount<=0){alert('Enter amount');return;}
   {const pe=payAccountErr(newStage.value.paymentMode,newStage.value.cashAccount,newStage.value.bankAccount,newStage.value.reference,'out');if(pe){alert(pe==='Enter the cheque number'?'Enter the cheque number in Reference':pe);return;}}
   if(newStage.value.paymentMode==='cheque'&&!newStage.value.bankAccount){alert('Choose the bank account the cheque is drawn on');return;}
+  if(!String(newStage.value.billNo||'').trim()){alert('Enter the supplier\'s bill number this payment is for');return;}
   saving.value=true;
   try{
     const d={...newStage.value};
@@ -2111,7 +2116,7 @@ async function savePayStage(){
     const updated=await api('POST','/purchases/'+poDet.value._id+'/payment-stage',d);
     poDet.value={...updated};
     // Reset form but keep settings
-    newStage.value={...newStage.value,amount:0,description:'',reference:''};
+    newStage.value={...newStage.value,amount:0,description:'',reference:'',billNo:updated.supplierBillNo||newStage.value.billNo};
     poPayOpen.value=false;loadPOs();
   }catch(e){alert(e.message);}
   saving.value=false;
@@ -2142,17 +2147,20 @@ const poOrderedQty=computed(()=>(poDet.value.items||[]).reduce((s,i)=>s+n(i.qty)
 const poReceivedQty=computed(()=>(poDet.value.items||[]).reduce((s,i)=>s+n(i.receivedQty),0));
 const poPaidPct=computed(()=>{const t=n(poDet.value.total);return t>0?Math.min(100,Math.round(n(poDet.value.paid)/t*100)):0;});
 const mReceive=ref(false);const recvLines=ref([]);const recvDate=ref(today);const recvNote=ref('');
+const recvBillNo=ref('');
 function openReceive(){
   recvLines.value=(poDet.value.items||[]).map((it,i)=>({lineIndex:i,productName:it.productName,ordered:n(it.qty),received:n(it.receivedQty),now:Math.max(0,n(it.qty)-n(it.receivedQty))}));
-  recvDate.value=today;recvNote.value='';mErr.value='';mReceive.value=true;
+  recvDate.value=today;recvNote.value='';recvBillNo.value=poDet.value.supplierBillNo||'';mErr.value='';mReceive.value=true;
 }
 async function saveReceive(){
   const lines=recvLines.value.filter(l=>n(l.now)>0).map(l=>({lineIndex:l.lineIndex,qty:n(l.now)}));
   if(!lines.length){mErr.value='Enter a quantity for at least one item';return;}
   const over=recvLines.value.find(l=>n(l.now)>l.ordered-l.received+1e-9);
   if(over){mErr.value=over.productName+': only '+(over.ordered-over.received)+' still to receive';return;}
+  if(!String(recvBillNo.value||'').trim()){mErr.value='Enter the supplier\'s bill number the goods came with';return;}
   saving.value=true;mErr.value='';
-  try{poDet.value=await api('POST','/purchases/'+poDet.value._id+'/receipts',{date:recvDate.value,note:recvNote.value,lines});mReceive.value=false;loadPOs();if(prods.value.length)loadProds();}
+  try{poDet.value=await api('POST','/purchases/'+poDet.value._id+'/receipts',{date:recvDate.value,note:recvNote.value,billNo:String(recvBillNo.value).trim(),lines});
+    if(!String(newStage.value.billNo||'').trim())newStage.value.billNo=poDet.value.supplierBillNo||'';mReceive.value=false;loadPOs();if(prods.value.length)loadProds();}
   catch(e){mErr.value=e.message;}
   saving.value=false;
 }
@@ -2229,11 +2237,11 @@ const poTimeline=computed(()=>{
   const modeName={bank:'bank',cash:'cash',cheque:'cheque',endorsed:'endorsed cheque'};
   for(const st of (po.paymentStages||[]))
     ev.push({key:'p'+st._id,date:st.date,icon:'💰',text:'Payment — '+f(st.amount)+' — '+(modeName[st.paymentMode]||st.paymentMode),
-      sub:[st.description,st.reference?'#'+st.reference:''].filter(Boolean).join(' · '),undo:()=>delPayStage(st._id),undoLabel:'Undo'});
+      sub:[st.billNo?'Supplier bill '+st.billNo:'',st.description,st.reference?'#'+st.reference:''].filter(Boolean).join(' · '),undo:()=>delPayStage(st._id),undoLabel:'Undo'});
   for(const rc of (po.receipts||[])){
     const qty=(rc.lines||[]).reduce((s,l)=>s+n(l.qty),0);
     ev.push({key:'r'+rc._id,date:rc.date,icon:'📦',text:'Goods received — '+qty+' items',
-      sub:[(rc.lines||[]).map(l=>((po.items||[])[l.lineIndex]?.productName||'line '+(l.lineIndex+1))+' '+l.qty).join(', '),rc.note].filter(Boolean).join(' · '),
+      sub:[rc.billNo?'Supplier bill '+rc.billNo:'',(rc.lines||[]).map(l=>((po.items||[])[l.lineIndex]?.productName||'line '+(l.lineIndex+1))+' '+l.qty).join(', '),rc.note].filter(Boolean).join(' · '),
       undo:()=>delReceipt(rc),undoLabel:'Undo'});
   }
   (po.landingCosts||[]).forEach((lc,i)=>ev.push({key:'c'+i,date:lc.date||po.date,icon:lc.kind==='tax'?'🧾':'🚚',text:(lc.kind==='tax'?'Tax paid — ':'Extra cost — ')+lcLabel(lc),
@@ -2406,7 +2414,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
