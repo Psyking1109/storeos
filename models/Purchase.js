@@ -87,7 +87,9 @@ const purchaseSchema = new mongoose.Schema({
   }],
   isFinalized:     { type: Boolean, default: false },
   // The supplier's own bill / invoice number (required when goods arrive or a payment is made)
-  supplierBillNo:  { type: String, default: '', trim: true },  // locks items and extra costs (payments/receipts still allowed)
+  supplierBillNo:  { type: String, default: '', trim: true },
+  // This purchase only: a tax claimable or not, whatever Tax Rates says (fixing a mistake afterwards)
+  claimOverrides:  { type: mongoose.Schema.Types.Mixed, default: {} },  // locks items and extra costs (payments/receipts still allowed)
   landingTaxTotal: { type: Number, default: 0 },
   subtotalForeign: { type: Number, default: 0 },
   subtotal:      { type: Number, default: 0 },

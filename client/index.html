@@ -554,7 +554,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
   <div class="topbar"><h2>Purchases</h2>
     <div class="tba">
       <select v-model="pofilt" @change="loadPOs" class="fc" style="width:100px"><option value="">All Types</option><option value="local">Local</option><option value="import">Import</option></select>
-      <select v-model="poFinFilt" @change="loadPOs" class="fc" style="width:110px"><option value="">All States</option><option value="open">Open</option><option value="finalized">Finalized</option></select>
+      <select v-model="poFinFilt" @change="loadPOs" class="fc" style="width:110px"><option value="">All States</option><option value="open">Items open</option><option value="finalized">Items locked</option></select>
       <button class="btn btn-g" @click="openNewPO('local')">+ Local</button>
       <button class="btn btn-b" @click="openNewPO('import')">+ Import</button>
     </div>
@@ -563,8 +563,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
     <div class="card"><div class="tw"><table>
       <thead><tr><th>PO No.</th><th>Type</th><th>Supplier</th><th>Date</th><th style="text-align:right">Total</th><th style="text-align:right">Paid</th><th style="text-align:right">Balance</th><th>Goods</th><th>Payment</th><th>State</th><th></th></tr></thead>
       <tbody>
-        <tr v-for="p in pos" :key="p._id" :style="!p.isFinalized?'background:rgba(240,165,0,.025);':''">
-          <td><span class="mn ca fw" style="cursor:pointer;text-decoration:underline;text-underline-offset:3px" @click="openPODetail(p)">{{p.purchaseNo}}</span><div v-if="p.supplierBillNo" style="font-size:10px;color:var(--tx3)">Bill {{p.supplierBillNo}}</div><div v-if="!p.isFinalized" style="font-size:9px;color:var(--acc);font-family:var(--fm)">OPEN</div></td>
+        <tr v-for="p in pos" :key="p._id" :style="!poDone(p)?'background:rgba(240,165,0,.025);':''">
+          <td><span class="mn ca fw" style="cursor:pointer;text-decoration:underline;text-underline-offset:3px" @click="openPODetail(p)">{{p.purchaseNo}}</span><div v-if="p.supplierBillNo" style="font-size:10px;color:var(--tx3)">Bill {{p.supplierBillNo}}</div><div v-if="p.isFinalized" style="font-size:9px;color:var(--tx3);font-family:var(--fm)" title="Items and extra costs can no longer be changed">🔒 ITEMS LOCKED</div></td>
           <td><span class="badge" :class="p.purchaseType==='import'?'bimp':'bloc'" style="font-size:9px">{{p.purchaseType}}</span></td>
           <td style="color:var(--txt)">{{p.supplierName||'—'}}</td>
           <td class="mn cm" style="font-size:12px">{{fd(p.date)}}</td>
@@ -572,8 +572,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <td style="text-align:right;font-family:var(--fm);color:var(--grn)">{{f(p.paid)}}</td>
           <td style="text-align:right;font-family:var(--fm);color:var(--red)">{{f(p.balance)}}</td>
           <td><span class="badge" :class="p.goodsReceived?'bpaid':'bpend'" style="font-size:9px">{{p.goodsReceived?'✓ Rcvd':'Pending'}}</span></td>
-          <td><span class="badge" :class="p.paymentStatus==='paid'?'bpaid':p.paymentStatus==='partial'?'bpart':'bdrft'" style="font-size:9px">{{p.paymentStatus||'unpaid'}}</span></td>
-          <td><span class="badge" :class="p.isFinalized?'bpaid':'bpend'" style="font-size:9px">{{p.isFinalized?'Final':'Open'}}</span></td>
+          <td><span class="badge" :class="poPayState(p)==='paid'?'bpaid':poPayState(p)==='partial'?'bpart':'bdrft'" style="font-size:9px">{{poPayState(p)}}</span></td>
+          <td><span class="badge" :class="poDone(p)?'bpaid':'bpend'" style="font-size:9px" :title="poDone(p)?'Goods received and fully paid':'Goods or payment still to come'">{{poDone(p)?'Completed':'Open'}}</span></td>
           <td><button class="btn btn-b btn-sm" @click="openPODetail(p)">Manage</button></td>
         </tr>
         <tr v-if="!pos.length"><td colspan="11" class="emp"><div class="eic">🛒</div><div>No purchases</div></td></tr>
@@ -3848,6 +3848,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <div style="border:1px solid var(--brd2);border-radius:var(--r)">
           <div v-for="(t,ti) in poDet.taxTotals" :key="ti" style="display:flex;gap:10px;padding:7px 12px;border-bottom:1px solid var(--brd);font-size:13px">
             <span style="flex:1">{{t.taxName||t.taxCode||'Tax'}}</span>
+            <button class="btn btn-sm" :class="t.claimable?'btn-o':'btn-g'" style="font-size:11px;padding:2px 8px" @click="setPoTaxClaim(t)" :disabled="saving" :title="t.claimable?'Make it not claimable: added to the cost of the goods':'Make it claimable on this purchase: moves to the tax account, out of the cost of the goods'">{{t.claimable?'Make not claimable':'Make claimable'}}</button>
             <span style="font-size:11px" :class="t.claimable?'cg':'cm'" :title="t.claimable?'Goes to the tax account, claimed against tax on sales':'Added to the cost of the goods. To claim it, tick Claimable for this tax in Setup → Tax Rates (from then on)'">{{t.claimable?'Claimable — to its tax account':'Not claimable — in the cost of goods'}}</span>
             <span class="mn fw" style="width:110px;text-align:right">{{f(t.amount)}}</span>
           </div>

@@ -2015,6 +2015,17 @@ function printDeliveryNote(inv,dn){
     '<div style="font-size:10px;color:#777;margin-top:10px">Received the above goods in good order and condition.</div></div>';
   openPrintWindow('Delivery Note '+dn.no,copy('CUSTOMER COPY')+'<div style="page-break-before:always"></div>'+copy('OFFICE COPY'));
 }
+// Purchases list: paid / partial / unpaid from what is paid; Completed = goods received and nothing owed
+const poPayState=p=>n(p.total)>0&&n(p.total)-n(p.paid)<=0.009?'paid':n(p.paid)>0?'partial':'unpaid';
+const poDone=p=>!!p.goodsReceived&&poPayState(p)==='paid';
+// A tax on this purchase claimable or not (fixing a mistake in Tax Rates afterwards)
+async function setPoTaxClaim(t){
+  const to=!t.claimable;
+  if(!confirm((to?'Make '+t.taxCode+' claimable on this purchase?\n\nIt moves to the tax account and comes out of the cost of the goods.':
+    'Make '+t.taxCode+' NOT claimable on this purchase?\n\nIt goes into the cost of the goods.')+' The purchase\'s entries are posted again; payments stay as they are.'))return;
+  saving.value=true;
+  try{poDet.value=await api('PATCH','/purchases/'+poDet.value._id+'/tax-claim',{taxCode:t.taxCode,claimable:to});loadPOs();}catch(e){alert(e.message);}
+  saving.value=false;}
 // ── PO DETAIL: Payment Stages + Goods Received ────────────────────────────
 async function finalizePO(){
   if(!confirm('Lock the items and extra costs on this purchase? Payments and goods received can still be added.'))return;
@@ -2414,7 +2425,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

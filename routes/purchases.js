@@ -227,7 +227,9 @@ function computePurchase(data, ctx) {
   const exRate = isImport ? (data.exchangeRate || 1) : 1;
   let subForeign = 0, subLKR = 0, totalTax = 0;
   const taxTotals = {};
-  const creditable = code => !!(taxMap[code] && taxMap[code].creditable);
+  // this purchase's own choice (PATCH /:id/tax-claim) wins over Tax Rates
+  const ov = data.claimOverrides || {};
+  const creditable = code => Object.prototype.hasOwnProperty.call(ov, code) ? !!ov[code] : !!(taxMap[code] && taxMap[code].creditable);
   const owedTax = {};   // posted with the purchase (Cr Accounts Payable); taxTotals also shows paid-directly taxes
   const addTax = (code, name, amt, claimable, owed = true) => {
     if (!amt) return;
@@ -566,7 +568,7 @@ router.put('/:id', async (req, res) => {
       for (const [pid, d] of Object.entries(delta)) if (d) await Product.findByIdAndUpdate(pid, { $inc: { stock: d } });
     }
 
-    const data = { purchaseType: po.purchaseType, exchangeRate: po.exchangeRate, taxInclusive: po.taxInclusive, taxVersion: po.taxVersion || 0, paid: po.paid, items, landingCosts: costs };
+    const data = { purchaseType: po.purchaseType, exchangeRate: po.exchangeRate, taxInclusive: po.taxInclusive, taxVersion: po.taxVersion || 0, paid: po.paid, items, landingCosts: costs, claimOverrides: po.claimOverrides || {} };
     const ctx = await purchaseContext();
     const totals = computePurchase(data, ctx);
     const rows = buildPurchaseLedger(po, totals, ctx);
@@ -591,6 +593,46 @@ router.put('/:id', async (req, res) => {
     if (po.supplier && po.total !== oldTotal) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: po.total - oldTotal } });
 
     // Extra costs change the real unit cost of goods already on the shelf
+    for (const it of po.items) {
+      const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
+      if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: it.finalUnitCost || it.unitCost } });
+    }
+    res.json(po);
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// PATCH a tax on this purchase claimable or not (a mistake in Tax Rates when it was saved). Allowed even when
+// locked, paid and received: only where the tax goes changes, not what is owed. Body: { taxCode, claimable }
+//   claimable      Dr the tax account (claimed against tax on sales)
+//   not claimable  Dr the tax's cost account, and the goods' unit cost includes it
+// The purchase's own rows are posted again; payments stay. Goods already received get the new unit cost.
+// An extra cost paid directly (cash / bank) keeps its own rows: remove and re-add it to change it.
+router.patch('/:id/tax-claim', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const po = await Purchase.findById(req.params.id);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    const code = String(req.body.taxCode || '').trim(), claimable = req.body.claimable === true || req.body.claimable === 'true';
+    if (!code || !(po.taxTotals || []).some(t => t.taxCode === code)) return res.status(400).json({ error: 'That tax is not on this purchase' });
+    const items = po.items.map(plain);
+    const costs = (po.landingCosts || []).map(plain).map(c => {
+      if (c.kind && !paidDirect(c) && c.taxCode === code)
+        return { ...c, claimable, addToCost: c.kind === 'cost' ? c.addToCost : !claimable };   // worked out again
+      return { ...c, _frozen: true };
+    });
+    const overrides = { ...(po.claimOverrides || {}), [code]: claimable };
+    const data = { purchaseType: po.purchaseType, exchangeRate: po.exchangeRate, taxInclusive: po.taxInclusive, taxVersion: po.taxVersion || 0, paid: po.paid,
+      items, landingCosts: costs, claimOverrides: overrides };
+    const ctx = await purchaseContext();
+    const oldTotal = r2(po.total || 0);
+    const totals = computePurchase(data, ctx);
+    if (Math.abs(r2(data.total) - oldTotal) > 0.01) return res.status(400).json({ error: `The total would change (${oldTotal} → ${r2(data.total)}). Nothing was changed.` });
+    const rows = buildPurchaseLedger(po, totals, ctx);
+    for (const k of ['items', 'landingCosts', 'landedCostTotal', 'taxTotals']) po[k] = data[k];
+    po.claimOverrides = overrides; po.markModified('claimOverrides'); po.markModified('landingCosts');
+    await po.save();
+    await Ledger.deleteMany({ sourceType: 'purchase', sourceId: po._id, narration: { $not: /^(stage|extra):/ }, description: { $not: /^Payment/ } });
+    await Ledger.insertMany(rows);
     for (const it of po.items) {
       const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
       if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: it.finalUnitCost || it.unitCost } });
