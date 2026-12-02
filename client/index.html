@@ -3242,7 +3242,8 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       </div>
       <!-- Header Row -->
       <div class="fr fr4" style="margin-bottom:10px">
-        <div class="fl"><label>Customer</label><select v-model="nInv.customer" @change="onCustChange" class="fc"><option value="">Walk-in Customer</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select></div>
+        <div class="fl"><label>Customer</label><select v-model="nInv.customer" @change="onCustChange" class="fc"><option value="">Walk-in Customer</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select>
+          <input v-if="!nInv.customer" v-model="nInv.customerName" class="fc" style="margin-top:5px" placeholder="Walk-in Customer — type a name for this bill" title="Name on this bill only (no customer account is made)" @focus="nInv.customerName==='Walk-in Customer'&&(nInv.customerName='')" @blur="!String(nInv.customerName||'').trim()&&(nInv.customerName='Walk-in Customer')"/></div>
         <div class="fl"><label>Date</label><input v-model="nInv.date" type="date" class="fc" @change="previewInvNo"/></div>
         <div class="fl"><label>Due Date</label><input v-model="nInv.dueDate" type="date" class="fc"/></div>
         <div class="fl"><label>Tax Mode</label><select v-model="nInv.taxInclusive" @change="calcInv" class="fc"><option :value="false">Tax Exclusive</option><option :value="true">Tax Inclusive</option></select></div>
@@ -3468,29 +3469,37 @@ select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
       <div class="al al-i" style="margin-bottom:12px;font-size:13px">{{f(brl.r.amount)}} into {{brl.r.bankName}} on {{fd(brl.r.date)}} · left to link <strong class="mn ca">{{f(brl.r.left)}}</strong> · this link <strong class="mn">{{f(brlTotal)}}</strong></div>
       <div v-if="mErr" class="al al-d" style="margin-bottom:10px">{{mErr}}</div>
       <div class="fr"><div class="fl"><label>Date of the link</label><input v-model="brl.date" type="date" class="fc"/></div><div class="fl"></div></div>
-      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:6px 0">Bills</div>
-      <input v-model="brl.q" @input="srchBrlInvs" class="fc" placeholder="Search unpaid bills by number or customer…" style="margin-bottom:6px"/>
-      <div v-if="brl.res.length" style="max-height:170px;overflow:auto;border:1px solid var(--brd);border-radius:var(--r);margin-bottom:8px">
-        <div v-for="i in brl.res" :key="i._id" class="brl-res" @click="addBrlInv(i)" style="padding:6px 10px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--brd);font-size:13px">
-          <span><span class="mn ca">{{i.invoiceNo}}</span> · {{i.customerName}} <span style="color:var(--tx3);font-size:11px">{{fd(i.date)}}</span></span><span class="mn">owes {{f(i.balance)}}</span></div>
+      <div style="display:flex;gap:6px;margin:6px 0 10px">
+        <button type="button" class="btn btn-sm" :class="brl.mode==='bills'?'btn-p':'btn-o'" @click="brl.mode='bills'">🧾 Bills</button>
+        <button type="button" class="btn btn-sm" :class="brl.mode==='customer'?'btn-p':'btn-o'" @click="brl.mode='customer'">👤 Customer</button>
+        <button type="button" class="btn btn-sm" :class="brl.mode==='expense'?'btn-p':'btn-o'" @click="brl.mode='expense'">🚚 Customer expense</button>
       </div>
+      <div v-if="brl.mode==='bills'" class="fl" style="margin-bottom:8px"><label>Bills with an amount still to pay ({{brlBillChoices.length}})</label>
+        <select class="fc brl-bills" value="" @change="addBrlInvById($event.target.value);$event.target.value=''">
+          <option value="">{{brl.loading?'Loading…':brlBillChoices.length?'— Pick a bill —':'No unpaid bills'}}</option>
+          <option v-for="i in brlBillChoices" :key="i._id" :value="i._id">{{i.invoiceNo}} · {{i.customerName}} · {{fd(i.date)}} · owes {{f(i.balance)}}</option>
+        </select></div>
       <div v-for="(b,k) in brl.bills" :key="b.invoice" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
         <span style="flex:1;font-size:13px"><span class="mn ca">{{b.invoiceNo}}</span> · {{b.customerName}} <span style="color:var(--tx3);font-size:11px">owes {{f(b.balance)}}</span></span>
         <input v-model="b.amount" type="number" step="0.01" class="fc" style="width:130px"/>
         <button class="btn btn-d btn-sm" @click="brl.bills.splice(k,1)">✕</button>
       </div>
+      <template v-if="brl.mode==='customer'||brl.cust">
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:12px 0 6px">Customer (opening balance / advance)</div>
       <div class="fr">
         <div class="fl"><label>Customer</label><select v-model="brl.cust" class="fc"><option value="">— None —</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select></div>
         <div class="fl"><label>Amount</label><input v-model="brl.custAmount" type="number" step="0.01" class="fc" placeholder="0.00" :disabled="!brl.cust"/></div>
       </div>
       <div v-if="brl.cust" style="font-size:12px;color:var(--tx3);margin-top:-4px">Pays their opening balance first<span v-if="brlCust&&n(brlCust.openingDue)>0"> (owes {{f(brlCust.openingDue)}})</span>; the rest is kept as their advance credit, used on later bills from Customers → Payment.</div>
+      </template>
+      <template v-if="brl.mode==='expense'||n(brl.exAmount)>0">
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin:12px 0 6px">Customer expense (transport, labour…)</div>
       <div class="fr">
         <div class="fl"><label>Amount</label><input v-model="brl.exAmount" type="number" step="0.01" class="fc" placeholder="0.00"/></div>
         <div class="fl"><label>What for</label><input v-model="brl.exPurpose" class="fc" placeholder="e.g. Transport" list="overpayPurposes"/></div>
         <div class="fl"><label>Customer</label><input v-model="brl.exName" class="fc" :placeholder="brl.r.from"/></div>
       </div>
+      </template>
     </div>
     <div class="mf"><button class="btn btn-o" @click="mBrecLink=false">Cancel</button><button class="btn btn-p" @click="saveBrecLink" :disabled="saving||!(brlTotal>0)">Link {{f(brlTotal)}}</button></div>
   </div>

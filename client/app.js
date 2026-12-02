@@ -1357,7 +1357,11 @@ async function saveBrec(){const x=brecF.value;
   saving.value=true;mErr.value='';
   try{await api('POST','/bank-receipts',x);mBrec.value=false;loadBaccs();loadBrecs();btab.value='link';}catch(e){mErr.value=e.message;}
   saving.value=false;}
-function openBrecLink(r){brl.value={r,date:today,q:'',res:[],bills:[],exAmount:'',exPurpose:'',exName:'',cust:'',custAmount:''};mErr.value='';loadCusts();mBrecLink.value=true;}
+function openBrecLink(r){brl.value={r,mode:'bills',date:today,q:'',res:[],all:[],loading:true,bills:[],exAmount:'',exPurpose:'',exName:'',cust:'',custAmount:''};mErr.value='';loadCusts();mBrecLink.value=true;
+  // every bill with something still to pay, oldest first
+  api('GET','/invoices?type=invoice&status=pending,partial,overdue').then(list=>{brl.value.all=(list||[]).filter(i=>i.type==='invoice'&&n(i.balance)>0.004).sort((a,b)=>new Date(a.date)-new Date(b.date));}).catch(()=>{}).finally(()=>{brl.value.loading=false;});}
+const brlBillChoices=computed(()=>(brl.value.all||[]).filter(i=>!(brl.value.bills||[]).some(b=>b.invoice===i._id)));
+function addBrlInvById(id){const i=(brl.value.all||[]).find(x=>x._id===id);if(i)addBrlInv(i);}
 const brlTotal=computed(()=>Math.round(((brl.value.bills||[]).reduce((t,b)=>t+n(b.amount),0)+n(brl.value.exAmount)+(brl.value.cust?n(brl.value.custAmount):0))*100)/100);
 const brlCust=computed(()=>custs.value.find(c=>c._id===brl.value.cust)||null);
 let _brlT=null;
@@ -1427,6 +1431,7 @@ async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least
     if(nInv.value.type==='invoice'&&nInv.value.delivery==='some'){const v=it.deliverNowQty;x.deliveredQty=v===undefined||v===null||v===''?n(it.qty):Math.min(Math.max(n(v),0),n(it.qty));}
     return x;})};
   delete body.delivery;delete body.extraPays;
+  if(!body.customer)body.customerName=String(body.customerName||'').trim()||'Walk-in Customer';   // a typed name, bill only
   if(extras.length){
     const I=nInv.value,r2x=v=>Math.round(n(v)*100)/100,part=x=>({paymentMode:x.paymentMode,cashAccount:x.paymentMode==='cash'?x.cashAccount:undefined,bankAccount:x.paymentMode==='bank'?x.bankAccount:undefined,
       chequeNo:x.paymentMode==='cheque'?x.chequeNo:undefined,chequeDate:x.paymentMode==='cheque'?(x.chequeDate||undefined):undefined,chequeBank:x.paymentMode==='cheque'?x.chequeBank:undefined,chequeDrawer:x.paymentMode==='cheque'?x.chequeDrawer:undefined});
@@ -2343,7 +2348,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

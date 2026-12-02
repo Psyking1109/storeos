@@ -244,7 +244,8 @@ router.get('/', listPermission, async (req, res) => {
   try {
     const { status, customer, from, to, type, converted, undelivered, invoiceType, search, delivery } = req.query;
     let q = {};
-    if (status)   q.status = status;
+    // one status, or several: ?status=pending,partial,overdue
+    if (status)   q.status = String(status).includes(',') ? { $in: String(status).split(',').map(x => x.trim()).filter(Boolean) } : status;
     if (customer) q.customer = customer;
     // Invoice type: an id, or 'standard' for invoices with no type
     if (invoiceType === 'standard') q.invoiceType = null;
