@@ -995,6 +995,10 @@ async function loadPOs(){try{let q='/purchases?purchaseType='+pofilt.value;if(po
 async function loadCusts(){try{custs.value=await api('GET','/customers');}catch(e){}}
 async function loadSupps(){try{supps.value=await api('GET','/suppliers');}catch(e){}}
 async function loadCas(){try{cas.value=await api('GET','/cash-accounts');}catch(e){}}
+// Undo a transfer between our own accounts: both balances go back
+async function undoXfer(t){
+  if(!confirm('Undo this transfer of '+f(t.amount)+'?\n'+(t.fromAccountName?t.fromAccountName+' → '+t.toAccountName+'\n':'')+(t.description||'')+'\n\nThe money goes back where it came from and the transfer is removed.'))return;
+  try{await api('DELETE','/cash-accounts/transfers/'+t._id);loadXfers();loadCas();loadBaccs();if(cashLedgerAcc.value)loadCashLedger();}catch(e){alert(e.message);}}
 async function loadXfers(){try{xfers.value=await api('GET','/cash-accounts/transfers');}catch(e){}}
 async function loadExps(){try{let q='/expenses';const p=[];if(exFrom.value)p.push('from='+exFrom.value);if(exTo.value)p.push('to='+exTo.value);if(expAccFilter.value)p.push('ledgerAccount='+encodeURIComponent(expAccFilter.value));if(p.length)q+='?'+p.join('&');exps.value=await api('GET',q);}catch(e){}}
 async function loadExpCats(){try{expCats.value=await api('GET','/expenses/categories');}catch(e){}}
@@ -2435,7 +2439,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

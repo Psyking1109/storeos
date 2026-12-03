@@ -683,6 +683,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                       <div>{{row.description}}</div>
                       <div style="font-size:9px;color:var(--tx3);text-transform:uppercase;margin-top:1px">{{row.source}}</div>
                     </div>
+                    <button v-if="row.source==='transfer'&&perm('canDeleteRecords')" class="btn btn-d btn-sm" style="padding:2px 8px;font-size:11px;flex-shrink:0" @click.stop="undoXfer({_id:row.sourceId,amount:row.amount,description:row.description})" title="Undo this transfer: both balances go back">↩ Undo</button>
                     <!-- Edit/Del appear only on selected row -->
                     <div v-if="selectedCashRow===ri&&row.editable" style="display:flex;gap:4px;flex-shrink:0" @click.stop>
                       <button v-if="perm('canEditPastEntries')" class="btn btn-o btn-sm" @click="editCashEntry(row);selectedCashRow=null" style="padding:2px 8px;font-size:11px">✏️ Edit</button>
@@ -713,7 +714,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
     <!-- Transfers -->
     <div class="card"><div class="ch"><h3>Recent Transfers</h3></div>
       <div class="tw"><table>
-        <thead><tr><th>Date</th><th>From</th><th>To</th><th style="text-align:right">Amount</th><th>Description</th><th>Ledgered</th></tr></thead>
+        <thead><tr><th>Date</th><th>From</th><th>To</th><th style="text-align:right">Amount</th><th>Description</th><th>Ledgered</th><th></th></tr></thead>
         <tbody>
           <tr v-for="t in xfers" :key="t._id">
             <td class="mn cm">{{fd(t.date)}}</td>
@@ -721,8 +722,9 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td><span class="badge" :class="t.toType==='cash'?'bin':'bpart'">{{t.toType}}</span> {{t.toAccountName}}</td>
             <td class="mn fw" style="text-align:right">{{f(t.amount)}}</td><td>{{t.description}}</td>
             <td><span class="badge" :class="t.ledgered?'bpaid':'bdrft'">{{t.ledgered?'Yes':'No'}}</span></td>
+            <td><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="undoXfer(t)" title="Put the money back: both balances return and the transfer is removed">↩ Undo</button></td>
           </tr>
-          <tr v-if="!xfers.length"><td colspan="6" class="emp">No transfers yet</td></tr>
+          <tr v-if="!xfers.length"><td colspan="7" class="emp">No transfers yet</td></tr>
         </tbody>
       </table></div>
     </div>

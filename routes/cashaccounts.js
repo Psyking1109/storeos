@@ -152,6 +152,34 @@ router.post('/transfer', requireAuth, manage, async (req, res) => {
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
+// Undo a transfer between our own accounts (Cash Accounts → Transfer): both balances go back and its
+// two ledger rows go. Not if a bank statement line was reconciled against it.
+async function undoTransfer(id) {
+  const fail = (m, st = 400) => { const e = new Error(m); e.status = st; throw e; };
+  if (!mongoose.isValidObjectId(id)) fail('Invalid ID');
+  const t = await CashTransfer.findById(id);
+  if (!t) fail('Transfer not found', 404);
+  const BankStatementLine = require('../models/BankStatementLine');
+  if (await BankStatementLine.exists({ 'matches.refId': t._id })) fail('This transfer is matched to a bank statement line. Undo that reconciliation first.');
+  const Model = type => (type === 'cash' ? CashAccount : BankAccount);
+  const move = async (type, accId, name, delta) => {
+    const r = accId && mongoose.isValidObjectId(accId) ? await Model(type).findByIdAndUpdate(accId, { $inc: { currentBalance: delta } }) : null;
+    if (!r && name) await Model(type).findOneAndUpdate({ name }, { $inc: { currentBalance: delta } });
+  };
+  await move(t.fromType, t.fromAccount, t.fromAccountName, t.amount);    // back where it came from
+  await move(t.toType, t.toAccount, t.toAccountName, -t.amount);
+  await Ledger.deleteMany({ sourceType: 'transfer', sourceId: t._id });
+  await CashTransfer.deleteOne({ _id: t._id });
+  return t;
+}
+router.delete('/transfers/:id', requireAuth, manage, async (req, res) => {
+  try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    const t = await undoTransfer(req.params.id);
+    res.json({ message: `Transfer of ${t.amount} undone: ${t.fromAccountName} got it back` });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
 // GET transfer history
 router.get('/transfers', requireAuth, manage, async (req, res) => {
   try {
@@ -201,6 +229,11 @@ router.delete('/:id/entries/:source/:sourceId', requireAuth, manage, async (req,
       await Ledger.deleteMany({ sourceId: exp._id, sourceType: 'expense' });
       await Expense.findByIdAndDelete(sourceId);
       res.json({ message: 'Expense deleted, balance restored' });
+
+    } else if (source === 'transfer') {
+      // a transfer between our own accounts: both sides go back
+      await undoTransfer(sourceId);
+      res.json({ message: 'Transfer undone, both balances restored' });
 
     } else if (source === 'journal') {
       // Both sides go, and the till balance moves back (utils/journal.js)
