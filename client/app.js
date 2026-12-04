@@ -964,7 +964,20 @@ async function loadInvs(){
     invs.value=await api('GET','/invoices?'+q.toString());
   }catch(e){}
 }
-function clearInvFilters(){invF.value={type:'',search:'',from:'',to:'',delivery:''};ifilt.value='';loadInvs();}
+function clearInvFilters(){invF.value={type:'',search:'',from:'',to:'',delivery:''};invPeriod.value='';ifilt.value='';loadInvs();}
+// Bill date: quick periods (week starts Monday) or pick From / To
+const invPeriod=ref('');
+function setInvPeriod(){
+  const d=new Date(),day=x=>ymd(x),add=(x,k)=>{const y=new Date(x);y.setDate(y.getDate()+k);return y;};
+  const p=invPeriod.value;let fr='',to='';
+  if(p==='today'){fr=to=day(d);}
+  else if(p==='yesterday'){fr=to=day(add(d,-1));}
+  else if(p==='week'){fr=day(add(d,-((d.getDay()+6)%7)));to=day(d);}
+  else if(p==='month'){fr=day(new Date(d.getFullYear(),d.getMonth(),1));to=day(d);}
+  else if(p==='lastmonth'){fr=day(new Date(d.getFullYear(),d.getMonth()-1,1));to=day(new Date(d.getFullYear(),d.getMonth(),0));}
+  else if(p==='custom'){return;}   // pick the dates
+  invF.value.from=fr;invF.value.to=to;loadInvs();
+}
 const invFiltered=computed(()=>{const F=invF.value;return !!(F.type||F.search.trim()||F.from||F.to||F.delivery||ifilt.value);});
 // Totals of the bills listed (returns count against the total)
 const invTotals=computed(()=>{const t={count:0,total:0,paid:0,balance:0,tax:0};
@@ -1384,6 +1397,60 @@ function openBrecLink(r){brl.value={r,mode:'bills',date:today,q:'',res:[],all:[]
   // every bill with something still to pay, oldest first
   api('GET','/invoices?type=invoice&status=pending,partial,overdue').then(list=>{brl.value.all=(list||[]).filter(i=>i.type==='invoice'&&n(i.balance)>0.004).sort((a,b)=>new Date(a.date)-new Date(b.date));}).catch(()=>{}).finally(()=>{brl.value.loading=false;});}
 const brlBillChoices=computed(()=>(brl.value.all||[]).filter(i=>!(brl.value.bills||[]).some(b=>b.invoice===i._id)));
+// ── Suggestions for linking bank money: by name first (Paid by vs the bill's / customer's name), then amount ──
+const NAME_NOISE=new Set(['walk','in','walkin','customer','mr','mrs','ms','miss','dr','ltd','pvt','private','limited','co','company','the','and','plc','lanka','sri']);
+const nameToks=s=>String(s||'').toLowerCase().replace(/[^a-z0-9\u0d80-\u0dff ]+/g,' ').split(/\s+/).filter(w=>w.length>1&&!NAME_NOISE.has(w));
+const bigrams=s=>{const x=s.replace(/\s+/g,'');const out=[];for(let i=0;i<x.length-1;i++)out.push(x.slice(i,i+2));return out;};
+// 0…1: same words in any order, one name inside the other, or close spelling (typos)
+function nameScore(a,b){
+  const A=nameToks(a),B=nameToks(b);if(!A.length||!B.length)return 0;
+  const sa=A.join(' '),sb=B.join(' ');if(sa===sb)return 1;
+  const common=A.filter(w=>B.some(v=>v===w||(w.length>3&&v.length>3&&(v.startsWith(w)||w.startsWith(v))))).length;
+  const overlap=common/Math.min(A.length,B.length);
+  const ga=bigrams(sa),gb=bigrams(sb);let hit=0;const pool=[...gb];for(const g of ga){const k=pool.indexOf(g);if(k>=0){hit++;pool.splice(k,1);}}
+  const dice=ga.length+gb.length?2*hit/(ga.length+gb.length):0;
+  return Math.max(overlap*0.95,(sa.includes(sb)||sb.includes(sa))?0.9:0,dice);
+}
+// bills (oldest first) whose balances add up to the amount exactly: one, or a few (small search)
+function billsAddingTo(list,amt,maxN){
+  const L=Math.round(amt*100),xs=list.map(b=>({b,c:Math.round(n(b.balance)*100)})).filter(x=>x.c>0&&x.c<=L).slice(0,18);
+  let best=null,steps=0;
+  const go=(i,sum,pick)=>{if(best||++steps>40000)return;if(sum===L){best=pick.slice();return;}if(i>=xs.length||pick.length>=maxN)return;
+    if(sum+xs[i].c<=L){pick.push(xs[i].b);go(i+1,sum+xs[i].c,pick);pick.pop();}go(i+1,sum,pick);};
+  go(0,0,[]);return best;
+}
+const brlSuggest=computed(()=>{
+  const x=brl.value,r=x.r||{},L=Math.round(n(r.left)*100)/100;if(!(L>0)||!(x.all||[]).length&&!custs.value.length)return [];
+  const out=[],seen=new Set(),key=bs=>bs.map(b=>b._id).sort().join(',');
+  const push=(s)=>{const k=s.customer?'c:'+s.customer._id:key(s.bills);if(seen.has(k))return;seen.add(k);out.push(s);};
+  const scored=(x.all||[]).map(b=>({b,s:nameScore(r.from,b.customerName)})).filter(z=>z.s>=0.6).sort((p,q)=>q.s-p.s||new Date(p.b.date)-new Date(q.b.date));
+  const named=scored.map(z=>z.b);
+  if(named.length){
+    // 1) name and amount: bills of that name adding up exactly
+    const exact=billsAddingTo(named.slice().sort((p,q)=>new Date(p.date)-new Date(q.date)),L,6);
+    if(exact)push({why:'Name and amount match',bills:exact,total:L});
+    // 2) name only: that name's bills, oldest first
+    const nm=named[0].customerName,same=named.filter(b=>nameScore(b.customerName,nm)>=0.8).sort((p,q)=>new Date(p.date)-new Date(q.date));
+    push({why:'Name matches — '+same.length+' unpaid bill'+(same.length===1?'':'s')+' of '+nm,bills:same,total:Math.round(same.reduce((t,b)=>t+n(b.balance),0)*100)/100});
+  }
+  // 3) a customer account with that name (opening balance / advance)
+  const cm=custs.value.map(c=>({c,s:nameScore(r.from,c.name)})).filter(z=>z.s>=0.6).sort((p,q)=>q.s-p.s)[0];
+  if(cm)push({why:'Customer account '+cm.c.name+' — pays their opening balance first, the rest as advance',customer:cm.c,total:L});
+  // 4) amount only: one bill of exactly that amount, or a few bills of one customer that add up to it
+  if(out.length<4){
+    for(const b of (x.all||[]).filter(b=>Math.abs(n(b.balance)-L)<0.005).slice(0,3))push({why:'Amount matches one bill',bills:[b],total:L});
+    const byName=new Map();for(const b of (x.all||[])){const k=nameToks(b.customerName).join(' ')||b._id;if(!byName.has(k))byName.set(k,[]);byName.get(k).push(b);}
+    for(const [,bs] of byName){if(out.length>=5)break;if(bs.length<2)continue;const ex=billsAddingTo(bs.slice().sort((p,q)=>new Date(p.date)-new Date(q.date)),L,4);if(ex&&ex.length>1)push({why:'Amount matches '+ex.length+' bills of '+ex[0].customerName,bills:ex,total:L});}
+  }
+  return out.slice(0,5);
+});
+function useBrlSuggest(sg){
+  const x=brl.value;
+  if(sg.customer){x.mode='customer';x.cust=sg.customer._id;x.custAmount=Math.round(n(x.r.left)*100)/100;return;}
+  x.mode='bills';x.bills=[];let left=n(x.r.left);
+  for(const b of sg.bills){const a=Math.round(Math.min(n(b.balance),Math.max(left,0))*100)/100;if(!(a>0))break;
+    x.bills.push({invoice:b._id,invoiceNo:b.invoiceNo,customerName:b.customerName,balance:n(b.balance),amount:a});left-=a;}
+}
 function addBrlInvById(id){const i=(brl.value.all||[]).find(x=>x._id===id);if(i)addBrlInv(i);}
 const brlTotal=computed(()=>Math.round(((brl.value.bills||[]).reduce((t,b)=>t+n(b.amount),0)+n(brl.value.exAmount)+(brl.value.cust?n(brl.value.custAmount):0))*100)/100);
 const brlCust=computed(()=>custs.value.find(c=>c._id===brl.value.cust)||null);
@@ -2439,7 +2506,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

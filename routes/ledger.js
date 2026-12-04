@@ -466,8 +466,34 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       const wl = [...written.values()];
       if (wl.length) credit({ type: 'cheque_out', label: `Our Cheques Written — pending until realized at the bank (${wl.length})`, credit: tot2(wl), items: wl });
     }
+    // ── Paid out of a bank today by transfer (suppliers, expenses, bank charges, refunds, "− Out" entries…) ──
+    // Same as our cheques: what it paid in debit, the bank it left in credit, so the cash in hand stays as it is.
+    // Left out: money between our own accounts (bank ↔ till, bank ↔ bank), cheques clearing (shown when written),
+    // held money paid out (its own lines above), opening balances and balance adjustments.
+    const bankOutRows = await Ledger.find({ date: df, accountType: 'bank', credit: { $gt: 0 },
+      sourceType: { $nin: ['transfer', 'cheque', 'held', 'adjustment', 'bankrcpt'] }, narration: { $ne: 'opening' } }).lean();
+    if (bankOutRows.length) {
+      const byWhat = new Map(), byBank = new Map();
+      for (const r of bankOutRows) {
+        const sibs = await Ledger.find({ sourceType: r.sourceType, sourceId: r.sourceId, debit: { $gt: 0 },
+          ...(r.narration ? { narration: r.narration } : {}) }).select('account accountType debit date').lean();
+        const other = sibs.find(o => Math.abs((o.debit || 0) - r.credit) < 0.005 && !(o.accountType === 'bank' && o.account === r.account)) || sibs.find(o => o.account !== r.account);
+        if (other && (other.accountType === 'cash' || other.accountType === 'bank')) continue;   // between our own accounts
+        const acc = other ? other.account : '';
+        const what = r.sourceType === 'purchase' || acc === 'Accounts Payable' ? 'Purchase / Supplier Payments by Bank Transfer'
+          : acc === 'Accounts Receivable' || ['receipt', 'customer', 'invoice'].includes(r.sourceType) ? 'Refunds / Paid Back to Customers by Bank Transfer'
+          : acc ? `${acc} — paid by bank transfer` : 'Paid by Bank Transfer';
+        const item = { ref: r.reference || '—', name: r.description, description: r.description, amount: r.credit };
+        if (!byWhat.has(what)) byWhat.set(what, []); byWhat.get(what).push(item);
+        if (!byBank.has(r.account)) byBank.set(r.account, []); byBank.get(r.account).push({ ...item, name: `${what.replace(/ (—|by) .*$/, '')} · ${r.description}` });
+      }
+      for (const [what, items] of byWhat) debit({ type: 'expense', label: `${what} (${items.length})`, debit: tot2(items), count: items.length, items });
+      for (const [bank, items] of [...byBank.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+        credit({ type: 'bank_out', label: `Paid from Bank — ${bank} (${items.length})`, credit: tot2(items), items });
+    }
+
     // Our cheques not yet realized at the end of this day (information only: not in the totals)
-    const ourPending = (await Cheque.find({ direction: 'issued', opening: { $ne: true }, createdAt: { $lte: dayEnd },
+    const ourPending = (await Cheque.find({ direction: 'issued', opening: { $ne: true }, date: { $lte: dayEnd },
       $or: [{ status: 'pending' }, { status: 'cleared', clearedDate: { $gt: dayEnd } }] }).select('amount').lean());
     const issuedPending = { count: ourPending.length, total: Math.round(ourPending.reduce((t, c) => t + c.amount, 0) * 100) / 100 };
 

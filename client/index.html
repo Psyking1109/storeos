@@ -501,8 +501,12 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <option value="">All invoice types</option><option value="standard">Standard (no type)</option>
         <option v-for="t in invTypes" :key="t._id" :value="t._id">{{t.name}}</option>
       </select>
-      <input v-model="invF.from" @change="loadInvs" type="date" class="fc" style="width:145px" title="From"/>
-      <input v-model="invF.to" @change="loadInvs" type="date" class="fc" style="width:145px" title="To"/>
+      <select v-model="invPeriod" @change="setInvPeriod" class="fc inv-period" style="width:140px" title="Bill date">
+        <option value="">All dates</option><option value="today">Today</option><option value="yesterday">Yesterday</option>
+        <option value="week">This week</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="custom">Pick dates…</option>
+      </select>
+      <label v-if="invPeriod" style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--tx3)">From<input v-model="invF.from" @change="invPeriod='custom';loadInvs()" type="date" class="fc" style="width:140px" title="From"/></label>
+      <label v-if="invPeriod" style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--tx3)">To<input v-model="invF.to" @change="invPeriod='custom';loadInvs()" type="date" class="fc" style="width:140px" title="To"/></label>
       <select v-if="pg==='inv'" v-model="invF.delivery" @change="loadInvs" class="fc" style="width:150px" title="Delivery"><option value="">All deliveries</option><option value="delivered">Delivered</option><option value="undelivered">Not fully delivered</option></select>
       <button v-if="invFiltered" class="btn btn-o btn-sm" @click="clearInvFilters">Clear</button>
     </div>
@@ -3514,6 +3518,17 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
     <div class="mb">
       <div class="al al-i" style="margin-bottom:12px;font-size:13px">{{f(brl.r.amount)}} into {{brl.r.bankName}} on {{fd(brl.r.date)}} · left to link <strong class="mn ca">{{f(brl.r.left)}}</strong> · this link <strong class="mn">{{f(brlTotal)}}</strong></div>
       <div v-if="mErr" class="al al-d" style="margin-bottom:10px">{{mErr}}</div>
+      <div v-if="brlSuggest.length" class="brl-sugg" style="border:1px solid rgba(240,165,0,.35);background:rgba(240,165,0,.05);border-radius:var(--r);padding:8px 10px;margin-bottom:10px">
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--acc);margin-bottom:6px">💡 Suggestions for "{{brl.r.from}}"</div>
+        <div v-for="(sg,si) in brlSuggest" :key="si" class="brl-sg" style="display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--brd)" :style="si?'':'border-top:none'">
+          <div style="flex:1;font-size:12px">
+            <div style="font-weight:600;color:var(--txt)">{{sg.why}}</div>
+            <div v-if="sg.bills" style="color:var(--tx3)">{{sg.bills.map(b=>b.invoiceNo+' ('+f(b.balance)+')').join(' + ')}}<span v-if="sg.bills.length>1"> = {{f(sg.bills.reduce((t,b)=>t+n(b.balance),0))}}</span></div>
+          </div>
+          <span class="mn" style="font-size:12px" :class="Math.abs(sg.total-n(brl.r.left))<0.005?'cg':'cm'">{{f(sg.total)}}</span>
+          <button class="btn btn-p btn-sm" @click="useBrlSuggest(sg)">Use</button>
+        </div>
+      </div>
       <div class="fr"><div class="fl"><label>Date of the link</label><input v-model="brl.date" type="date" class="fc"/></div><div class="fl"></div></div>
       <div style="display:flex;gap:6px;margin:6px 0 10px">
         <button type="button" class="btn btn-sm" :class="brl.mode==='bills'?'btn-p':'btn-o'" @click="brl.mode='bills'">🧾 Bills</button>
