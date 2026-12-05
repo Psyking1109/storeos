@@ -87,13 +87,28 @@ router.delete('/:id', requireAuth, requirePermission('taxRates'), async (req, re
 // Purchase tax per code, per purchase: the purchase's tax totals (item taxes and import taxes entered as extra
 // costs, worked out when it was saved); older purchases without them: their item tax lines
 async function purchaseTaxes(match) {
-  const pos = await Purchase.find({ ...match, status: { $ne: 'draft' } }).select('purchaseNo supplierName date total taxTotals items.taxLines').lean();
-  return pos.map(p => {
+  // Purchases in the period, and any with a payment made before StoreOS whose tax is counted in a later month
+  const range = match && match.date;
+  const q = range ? { $or: [{ date: range }, { 'paymentStages.taxClaimDate': range }, { 'paymentStages.previous': true }] } : {};
+  const pos = await Purchase.find({ ...q, status: { $ne: 'draft' } }).select('purchaseNo supplierName date total taxTotals items.taxLines paymentStages').lean();
+  const inRange = d => !range || ((!range.$gte || new Date(d) >= range.$gte) && (!range.$lte || new Date(d) <= range.$lte));
+  const out = [];
+  for (const p of pos) {
     const by = {};
     const list = (p.taxTotals || []).length ? p.taxTotals : (p.items || []).flatMap(i => i.taxLines || []);
     for (const t of list) if (t && t.taxCode) by[t.taxCode] = (by[t.taxCode] || 0) + (Number(t.amount) || 0);
-    return { p, by };
-  });
+    // A payment made before StoreOS with tax in it: that tax is counted in the month it was recorded (if asked),
+    // or not at all (claimed before StoreOS) — never also on the purchase's own date
+    const moved = [];
+    for (const st of p.paymentStages || []) {
+      if (!st.previous || !(st.taxAmount > 0) || !st.taxCode) continue;
+      by[st.taxCode] = Math.max(0, (by[st.taxCode] || 0) - st.taxAmount);
+      if (st.taxClaim && st.taxClaimDate) moved.push({ p, date: st.taxClaimDate, by: { [st.taxCode]: st.taxAmount }, previous: true });
+    }
+    if (inRange(p.date)) out.push({ p, date: p.date, by });
+    for (const m of moved) if (inRange(m.date)) out.push(m);
+  }
+  return out;
 }
 const sumByCode = rows => { const m = {}; for (const { by } of rows) for (const [c, a] of Object.entries(by)) m[c] = (m[c] || 0) + a; return m; };
 
@@ -208,7 +223,7 @@ router.get('/detail/:code', requireAuth, requirePermission('taxReport', 'monthly
     ]);
 
     const purchases = (await purchaseTaxes(df)).filter(x => Math.abs(x.by[code] || 0) > 0.004)
-      .map(({ p, by }) => ({ _id: p._id, purchaseNo: p.purchaseNo, supplierName: p.supplierName, date: p.date, total: p.total, taxAmount: by[code] }))
+      .map(({ p, by, date, previous }) => ({ _id: p._id, purchaseNo: p.purchaseNo + (previous ? ' (paid before StoreOS)' : ''), supplierName: p.supplierName, date, total: p.total, taxAmount: by[code] }))
       .sort((a, b) => new Date(b.date) - new Date(a.date));
 
     res.json({
@@ -238,8 +253,8 @@ router.get('/monthly', requireAuth, requirePermission('monthlyTax'), async (req,
     ]);
 
     const purMonthly = [];
-    for (const { p, by } of await purchaseTaxes({ date: { $gte: new Date(y,0,1), $lte: new Date(y,11,31,23,59,59) } }))
-      for (const [code, amount] of Object.entries(by)) purMonthly.push({ _id: { month: new Date(p.date).getMonth() + 1, code }, amount });
+    for (const { date, by } of await purchaseTaxes({ date: { $gte: new Date(y,0,1), $lte: new Date(y,11,31,23,59,59) } }))
+      for (const [code, amount] of Object.entries(by)) purMonthly.push({ _id: { month: new Date(date).getMonth() + 1, code }, amount });
 
     const invSales = await Invoice.aggregate([
       { $match: { ...SALES_DOCS, date: { $gte: new Date(y,0,1), $lte: new Date(y,11,31,23,59,59) } } },

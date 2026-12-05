@@ -63,6 +63,16 @@ const paymentStageSchema = new mongoose.Schema({
   bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
   cheque:      { type: mongoose.Schema.Types.ObjectId, ref: 'Cheque' },   // cheque written, or third-party cheque endorsed
   billNo:      { type: String, default: '' },   // the supplier's bill / invoice number this payment is for
+  // Paid before StoreOS (paymentMode 'previous'): no money moves now. Tax in it, and whether this month's
+  // tax statement counts it (taxClaimDate = when it was recorded) or not (already claimed before)
+  previous:     { type: Boolean, default: false },
+  taxCode:      { type: String, default: '' },
+  taxAmount:    { type: Number, default: 0 },
+  taxClaim:     { type: Boolean, default: false },
+  taxClaimDate: { type: Date },
+  // A payment already recorded elsewhere (bank / till "− Out", bank transaction, cheque written) linked to this PO:
+  // what its entries were, so Undo puts them back exactly
+  linked:       { type: mongoose.Schema.Types.Mixed },
 }, { _id: true, timestamps: true });
 
 const purchaseSchema = new mongoose.Schema({

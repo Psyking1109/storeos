@@ -381,6 +381,8 @@ router.delete('/:id', async (req, res) => {
       return res.status(400).json({ error: `This cheque is ${chq.status}; it can't be deleted. Its history stays in the books.` });
     if (chq.postedBy)
       return res.status(400).json({ error: `This cheque was recorded as a payment on ${chq.reference || 'an ' + chq.postedBy}. Use Cancel instead.` });
+    if (chq.purchase)
+      return res.status(400).json({ error: 'This cheque is linked to a purchase order. Undo the link there first, or Cancel it.' });
     const contra = await contraOf(chq);
     if (['receivable', 'payable'].includes(contra.accountType)) { await adjustParty(chq, chq.amount); await adjustInvoice(chq, -chq.amount); }
     await Ledger.deleteMany({ sourceType: 'cheque', sourceId: chq._id });

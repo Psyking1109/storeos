@@ -149,6 +149,7 @@ async function deleteJournal(entryId) {
   const { rows } = await journalRows(entryId);
   const chq = await chequeOf(rows);
   if (chq && chq.status !== 'pending') fail(`Cheque #${chq.chequeNo} is already ${chq.status}. Reverse it on the Cheques page first.`);
+  if (chq && chq.purchase) fail(`Cheque #${chq.chequeNo} is linked to a purchase order. Undo the link there first.`);
   for (const r of rows) await moveBalance(r, -1);
   if (chq) await Cheque.deleteOne({ _id: chq._id });
   await Ledger.deleteMany({ _id: { $in: rows.map(r => r._id) } });

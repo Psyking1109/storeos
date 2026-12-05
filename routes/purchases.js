@@ -387,6 +387,161 @@ router.post('/:id/payment-stage', async (req, res) => {
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
+// ── Payments made before StoreOS, and payments already recorded (bank / till / cheque) linked to a PO ──
+const AP = { account: 'Accounts Payable', accountType: 'payable' };
+const OBE = { account: 'Opening Balance Equity', accountType: 'equity' };
+const owedOn = po => r2((po.total || 0) - (po.paid || 0));
+function bad(msg) { const e = new Error(msg); e.status = 400; throw e; }
+const billOf = (po, b) => { const x = String(b || '').trim() || po.supplierBillNo || ''; if (!x) bad(`Enter the supplier's bill number for ${po.purchaseNo}`); return x; };
+
+// POST a payment made before StoreOS: the PO is paid, the supplier owes less; no till / bank / Daily Report.
+// Books: Dr Accounts Payable / Cr Opening Balance Equity. Body: { date, amount, billNo, description, taxCode, taxAmount, taxClaim }
+router.post('/:id/previous-payment', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const po = await Purchase.findById(req.params.id);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    const b = req.body || {};
+    const amount = r2(Number(b.amount) || 0);
+    if (!(amount > 0)) bad('Enter the amount paid');
+    if (amount > owedOn(po) + 0.004) bad(`${po.purchaseNo} has only ${owedOn(po).toFixed(2)} left to pay`);
+    const date = b.date ? new Date(b.date) : null;
+    if (!date || isNaN(date)) bad('Enter the date it was paid');
+    const billNo = billOf(po, b.billNo);
+    const taxAmount = r2(Number(b.taxAmount) || 0), taxCode = String(b.taxCode || '').trim();
+    if (taxAmount > 0 && !taxCode) bad('Choose which tax is in this payment');
+    if (taxAmount > amount + 0.004) bad('The tax can\'t be more than the payment');
+    const taxClaim = taxAmount > 0 && (b.taxClaim === true || b.taxClaim === 'true');
+    const stage = po.paymentStages.create({ date, amount, paymentMode: 'previous', previous: true, billNo, reference: String(b.reference || ''),
+      description: String(b.description || '').trim() || 'Paid before StoreOS', taxCode: taxAmount > 0 ? taxCode : '', taxAmount, taxClaim,
+      taxClaimDate: taxClaim ? new Date() : undefined });
+    po.paymentStages.push(stage);
+    if (!po.supplierBillNo) po.supplierBillNo = billNo;
+    await po.save();
+    if (po.supplier) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: -amount } });
+    const base = { date, reference: po.purchaseNo, sourceType: 'purchase', sourceId: po._id, narration: `stage:${stage._id}`,
+      description: `Payment ${po.purchaseNo}${po.supplierName ? ' — ' + po.supplierName : ''} — paid before StoreOS` };
+    await Ledger.insertMany([{ ...base, ...AP, debit: amount, credit: 0 }, { ...base, ...OBE, debit: 0, credit: amount }]);
+    res.json(po);
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+
+// The other side of a money row: the row of the same entry on the opposite side for the same amount
+async function otherSide(row) {
+  const q = { sourceType: row.sourceType, sourceId: row.sourceId, _id: { $ne: row._id } };
+  const amt = row.credit || row.debit;
+  const sibs = await Ledger.find(q);
+  return sibs.find(o => Math.abs((row.credit ? o.debit : o.credit) - amt) < 0.005 && (o.narration || '') === (row.narration || '')) || null;
+}
+const SINCE_DAYS = 180;
+
+// GET payments already recorded that can be linked to this PO: ?mode=bank | cash | cheque
+router.get('/:id/linkable', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const mode = req.query.mode;
+    const since = new Date(Date.now() - SINCE_DAYS * 864e5);
+    const out = [];
+    if (mode === 'bank' || mode === 'cash') {
+      const rows = await Ledger.find({ accountType: mode, credit: { $gt: 0 }, date: { $gte: since },
+        sourceType: { $in: mode === 'bank' ? ['journal', 'bank'] : ['journal'] } }).sort({ date: -1 }).limit(300);
+      for (const r of rows) {
+        const o = await otherSide(r);
+        if (!o || o.accountType === 'cash' || o.accountType === 'bank' || o.account === 'Cheques Payable') continue;   // own accounts / cheques
+        out.push({ refType: 'ledger', refId: r._id, date: r.date, account: r.account, description: r.description, reference: r.reference || '', amount: r.credit, other: o.account });
+      }
+    } else if (mode === 'cheque') {
+      const chqs = await Cheque.find({ direction: 'issued', status: { $in: ['pending', 'cleared'] }, opening: { $ne: true },
+        date: { $gte: since } }).sort({ date: -1 }).limit(300);
+      // ours, written on the Cheques page or a journal — not already paying a purchase / customer charge
+      for (const c of chqs) if (!c.purchase && (!c.postedBy || c.postedBy === 'journal'))
+        out.push({ refType: 'cheque', refId: c._id, date: c.date, chequeNo: c.chequeNo, account: c.accountName || '', description: `Cheque #${c.chequeNo} to ${c.party}`,
+          reference: c.reference || '', amount: c.amount, status: c.status, other: c.contraAccount || '' });
+    } else return res.status(400).json({ error: 'Choose cash, bank or cheque' });
+    res.json(out);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST link a payment already recorded to this PO: { refType: 'ledger' | 'cheque', refId, billNo }.
+// No money moves again; its entry now pays the supplier (Accounts Payable) for this PO. Undo puts it back.
+router.post('/:id/link-payment', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.body.refId)) return res.status(400).json({ error: 'Invalid ID format' });
+    const po = await Purchase.findById(req.params.id);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    const billNo = billOf(po, req.body.billNo);
+    const stageId = new mongoose.Types.ObjectId();
+    let stage;
+    if (req.body.refType === 'ledger') {
+      const row = await Ledger.findById(req.body.refId);
+      if (!row || !['cash', 'bank'].includes(row.accountType) || !(row.credit > 0) || !['journal', 'bank'].includes(row.sourceType)) bad('That payment can\'t be linked (already linked, or not money paid out)');
+      const o = await otherSide(row);
+      if (!o || o.accountType === 'cash' || o.accountType === 'bank') bad('That is a move between your own accounts, not a payment');
+      const amount = r2(row.credit);
+      if (amount > owedOn(po) + 0.004) bad(`The payment is ${amount.toFixed(2)}, but ${po.purchaseNo} has only ${owedOn(po).toFixed(2)} left to pay`);
+      const keep = r => ({ id: r._id, sourceType: r.sourceType, sourceId: r.sourceId, narration: r.narration || '', account: r.account, accountType: r.accountType });
+      stage = { _id: stageId, date: row.date, amount, paymentMode: row.accountType, billNo, reference: row.reference || '',
+        description: `Linked — ${row.description}`, linked: { kind: 'ledger', rows: [keep(row), keep(o)] } };
+      if (row.accountType === 'bank') stage.bankAccount = (await BankAccount.findOne({ name: row.account }).select('_id') || {})._id;
+      if (row.accountType === 'cash') stage.cashAccount = (await CashAccount.findOne({ name: row.account }).select('_id') || {})._id;
+      const tag = { sourceType: 'purchase', sourceId: po._id, narration: `stage:${stageId}` };
+      await Ledger.updateOne({ _id: row._id }, { $set: { ...tag, description: `Payment ${po.purchaseNo} — ${row.description}` } });
+      await Ledger.updateOne({ _id: o._id }, { $set: { ...tag, ...AP, description: `Payment ${po.purchaseNo} — ${row.description}` } });
+      if (po.supplier) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: -amount } });
+    } else if (req.body.refType === 'cheque') {
+      const chq = await Cheque.findById(req.body.refId);
+      if (!chq || chq.direction !== 'issued' || chq.purchase || !['', 'journal', null, undefined].includes(chq.postedBy) || !['pending', 'cleared'].includes(chq.status))
+        bad('That cheque can\'t be linked (already linked, or not one of ours)');
+      if (chq.partyId && po.supplier && String(chq.partyId) !== String(po.supplier)) bad('That cheque was written to another supplier');
+      const amount = r2(chq.amount);
+      if (amount > owedOn(po) + 0.004) bad(`Cheque #${chq.chequeNo} is ${amount.toFixed(2)}, but ${po.purchaseNo} has only ${owedOn(po).toFixed(2)} left to pay`);
+      // the cheque's other side (what it was written against)
+      const gid = /^journal:(.+)$/.exec(chq.notes || '');
+      const rows = await Ledger.find(gid ? { sourceType: 'journal', sourceId: gid[1] } : { sourceType: 'cheque', sourceId: chq._id });
+      const o = rows.find(r => r.debit > 0 && Math.abs(r.debit - amount) < 0.005 && r.account !== 'Cheques Payable');
+      if (!o) bad('Could not find what the cheque was written against');
+      // written against this supplier's account already: their balance came down then
+      const already = o.account === 'Accounts Payable' && chq.partyId && po.supplier && String(chq.partyId) === String(po.supplier);
+      stage = { _id: stageId, date: chq.date, amount, paymentMode: 'cheque', cheque: chq._id, billNo, reference: chq.chequeNo,
+        description: `Linked — cheque #${chq.chequeNo}${chq.accountName ? ' (' + chq.accountName + ')' : ''}`,
+        linked: { kind: 'cheque', rows: [{ id: o._id, account: o.account, accountType: o.accountType }], supplierAdjusted: !already,
+          cheque: { contraAccount: chq.contraAccount || '', contraType: chq.contraType || '', partyId: chq.partyId || null } } };
+      await Ledger.updateOne({ _id: o._id }, { $set: { ...AP } });
+      chq.contraAccount = AP.account; chq.contraType = AP.accountType; chq.purchase = po._id;
+      if (po.supplier) chq.partyId = po.supplier;
+      chq.history.push({ date: new Date(), action: 'linked', note: `Linked to ${po.purchaseNo}` });
+      await chq.save();
+      if (!already && po.supplier) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: -amount } });
+    } else bad('Choose the payment to link');
+    po.paymentStages.push(stage);
+    if (!po.supplierBillNo) po.supplierBillNo = billNo;
+    await po.save();
+    res.json(po);
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+
+// Undo a linked payment: its entries go back exactly as they were (no money moves)
+async function unlinkStage(po, stage) {
+  const L = stage.linked;
+  if (L.kind === 'ledger') {
+    for (const r of L.rows) await Ledger.updateOne({ _id: r.id }, { $set: { sourceType: r.sourceType, sourceId: r.sourceId, narration: r.narration, account: r.account, accountType: r.accountType } });
+    // descriptions: put back the original one (it was prefixed "Payment <PO> — ")
+    const pre = new RegExp('^Payment ' + po.purchaseNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' — ');
+    for (const r of await Ledger.find({ _id: { $in: L.rows.map(x => x.id) } })) if (pre.test(r.description || '')) await Ledger.updateOne({ _id: r._id }, { $set: { description: r.description.replace(pre, '') } });
+    if (po.supplier) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: stage.amount } });
+  } else {
+    const chq = await Cheque.findById(stage.cheque);
+    for (const r of L.rows) await Ledger.updateOne({ _id: r.id }, { $set: { account: r.account, accountType: r.accountType } });
+    if (chq) {
+      chq.contraAccount = L.cheque.contraAccount; chq.contraType = L.cheque.contraType; chq.purchase = undefined;
+      chq.partyId = L.cheque.partyId || undefined;
+      chq.history.push({ date: new Date(), action: 'unlinked', note: `Unlinked from ${po.purchaseNo}` });
+      await chq.save();
+    }
+    if (L.supplierAdjusted && po.supplier) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: stage.amount } });
+  }
+}
+
 // DELETE a payment stage
 router.delete('/:id/payment-stage/:stageId', async (req, res) => {
   try {
@@ -395,6 +550,14 @@ router.delete('/:id/payment-stage/:stageId', async (req, res) => {
     if (!po) return res.status(404).json({ error: 'Not found' });
     const stage = po.paymentStages.id(req.params.stageId);
     if (!stage) return res.status(404).json({ error: 'Stage not found' });
+    // linked from a payment recorded elsewhere: put it back as it was (no money moves)
+    if (stage.linked && stage.linked.kind) {
+      await unlinkStage(po, stage);
+      po.paymentStages.pull(req.params.stageId);
+      if (!po.paymentStages.length) po.paid = 0;
+      await po.save();
+      return res.json(po);
+    }
 
     if (stage.cheque) {
       const chq = await Cheque.findById(stage.cheque);

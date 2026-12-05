@@ -302,6 +302,8 @@ router.delete('/transactions/:id', async (req, res) => {
     if (!tx) return res.status(404).json({ error: 'Not found' });
     if (tx.source === 'cheque' || (tx.chequeNo && !(await Ledger.exists({ sourceId: tx._id }))))
       return res.status(400).json({ error: 'This was posted by a cheque. Reverse it from the Cheques page (bounce/cancel) instead.' });
+    const linkedPO = await require('../models/Purchase').findOne({ 'paymentStages.linked.rows.sourceId': tx._id }).select('purchaseNo');
+    if (linkedPO) return res.status(400).json({ error: `This payment is linked to ${linkedPO.purchaseNo}. Undo the link there first (Purchases → ${linkedPO.purchaseNo} → What happened).` });
     if (tx.cashAccount) {
       if (tx.type === 'deposit')    await CashAccount.findByIdAndUpdate(tx.cashAccount, { $inc: { currentBalance:  tx.amount } });
       if (tx.type === 'withdrawal') await CashAccount.findByIdAndUpdate(tx.cashAccount, { $inc: { currentBalance: -tx.amount } });

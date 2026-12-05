@@ -3816,7 +3816,13 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div v-if="(poDet.balance||0)<=0.01" class="al al-s" style="margin-bottom:12px">✓ Fully paid</div>
           <div v-if="poPayOpen" style="margin-bottom:12px;background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);padding:12px">
             <div style="font-size:12px;font-weight:600;color:var(--txt);margin-bottom:8px">+ Add Payment</div>
-            <div class="fg">
+            <div class="fl" style="margin-bottom:8px"><label>Payment</label>
+              <select v-model="newStage.kind" class="fc po-paykind" @change="newStage.kind==='link'&&loadPoLinkable()">
+                <option value="new">New payment</option>
+                <option value="previous">Previous payment — made before StoreOS</option>
+                <option value="link">Link a payment already recorded (bank / cash / cheque)</option>
+              </select></div>
+            <div class="fg" v-if="newStage.kind==='new'">
               <div class="fr" style="grid-template-columns:1fr 1fr">
                 <div class="fl"><label>Amount *</label><input v-model="newStage.amount" type="number" step="0.01" class="fc" :placeholder="'Bal: '+f(poDet.balance||0)" @blur="newStage.amount=+newStage.amount||0"/></div>
                 <div class="fl"><label>Date</label><input v-model="newStage.date" type="date" class="fc"/></div>
@@ -3846,6 +3852,45 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 </select>
               </div>
               <button class="btn btn-p" @click="savePayStage" :disabled="saving||!newStage.amount">{{saving?'Saving...':'+Add Payment'}}</button>
+            </div>
+            <!-- Paid before StoreOS: only on the purchase (no till / bank / Daily Report) -->
+            <div class="fg" v-if="newStage.kind==='previous'">
+              <div style="font-size:11px;color:var(--tx3);margin-bottom:4px">Marks it paid and lowers what you owe the supplier. Nothing goes into cash, bank or the Daily Report.</div>
+              <div class="fr" style="grid-template-columns:1fr 1fr">
+                <div class="fl"><label>Amount *</label><input v-model="newStage.amount" type="number" step="0.01" class="fc" :placeholder="'Bal: '+f(poDet.balance||0)"/></div>
+                <div class="fl"><label>Date it was paid *</label><input v-model="newStage.date" type="date" class="fc"/></div>
+              </div>
+              <div class="fr" style="grid-template-columns:1fr 1fr">
+                <div class="fl"><label>Supplier Bill No. *</label><input v-model="newStage.billNo" class="fc"/></div>
+                <div class="fl"><label>Note</label><input v-model="newStage.description" class="fc" placeholder="e.g. TT before StoreOS"/></div>
+              </div>
+              <div class="fr" style="grid-template-columns:1fr 1fr">
+                <div class="fl"><label>Tax in this payment</label><select v-model="newStage.taxCode" class="fc"><option value="">No tax</option><option v-for="t in txRates" :key="t.code" :value="t.code">{{t.code}} {{t.rate}}%</option></select></div>
+                <div class="fl" v-if="newStage.taxCode"><label>Tax amount</label><input v-model="newStage.taxAmount" type="number" step="0.01" class="fc"/></div>
+              </div>
+              <label v-if="newStage.taxCode" style="display:flex;gap:6px;align-items:center;font-size:12px;color:var(--tx2)"><input type="checkbox" v-model="newStage.taxClaim"/> Include this tax in this month's tax statement <span style="color:var(--tx3)">(untick if it was already claimed before)</span></label>
+              <button class="btn btn-p" @click="savePrevPay" :disabled="saving||!newStage.amount">{{saving?'Saving...':'Record previous payment'}}</button>
+            </div>
+            <!-- A payment already recorded (bank / till "− Out", bank transaction, cheque written) -->
+            <div v-if="newStage.kind==='link'">
+              <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
+                <button v-for="mo in ['bank','cash','cheque']" :key="mo" type="button" class="btn btn-sm" :class="newStage.linkMode===mo?'btn-p':'btn-o'" @click="newStage.linkMode=mo;loadPoLinkable()">{{mo==='bank'?'🏦 Bank':mo==='cash'?'💵 Cash':'🧾 Cheque'}}</button>
+                <input v-model="newStage.billNo" class="fc" style="width:200px;margin-left:auto" placeholder="Supplier bill no. *"/>
+              </div>
+              <div class="tw" style="max-height:260px;overflow:auto;border:1px solid var(--brd);border-radius:var(--r)"><table style="width:100%;font-size:12px">
+                <thead><tr><th>Date</th><th>{{newStage.linkMode==='cheque'?'Cheque':'Account'}}</th><th>What it was</th><th>Recorded against</th><th style="text-align:right">Amount</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="x in poLinkable" :key="x.refId" class="po-linkrow">
+                    <td class="mn cm">{{fd(x.date)}}</td>
+                    <td>{{newStage.linkMode==='cheque'?'#'+x.chequeNo+' · '+(x.account||'—'):x.account}}<span v-if="x.status" class="badge bpend" style="font-size:9px;margin-left:4px">{{x.status}}</span></td>
+                    <td>{{x.description}}<span v-if="x.reference" style="color:var(--tx3)"> · {{x.reference}}</span></td>
+                    <td style="color:var(--tx3)">{{x.other||'—'}}</td>
+                    <td class="mn" style="text-align:right" :class="x.amount>n(poDet.balance)+0.004?'cr':''">{{f(x.amount)}}</td>
+                    <td><button class="btn btn-p btn-sm" @click="linkPoPay(x)" :disabled="saving||x.amount>n(poDet.balance)+0.004" :title="x.amount>n(poDet.balance)+0.004?'More than this order still owes':'Link this payment to the order'">Link</button></td>
+                  </tr>
+                  <tr v-if="!poLinkable.length"><td colspan="6" class="emp" style="padding:12px">{{poLinkLoading?'Loading…':'No '+newStage.linkMode+' payments to link (last 6 months, not already linked)'}}</td></tr>
+                </tbody>
+              </table></div>
             </div>
           </div>
       <!-- Timeline -->

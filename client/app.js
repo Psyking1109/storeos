@@ -2191,10 +2191,32 @@ function poDetAddTaxToItem(item,code){
 function openPODetail(po){
   poDet.value={...po,items:(po.items||[]).map(i=>({...i,taxLines:[...(i.taxLines||[])]}))};poPayOpen.value=false;loadTxRates();
   const today2=ymd(new Date());
-  newStage.value={amount:0,date:today2,paymentMode:'bank',description:'',reference:'',cashAccount:'',bankAccount:'',billNo:po.supplierBillNo||''};
+  newStage.value={kind:'new',linkMode:'bank',taxCode:'',taxAmount:'',taxClaim:true,amount:0,date:today2,paymentMode:'bank',description:'',reference:'',cashAccount:'',bankAccount:'',billNo:po.supplierBillNo||''};poLinkable.value=[];
   loadCas();loadBaccs();
   mPODetail.value=true;
 }
+// ── Payments made before StoreOS, and payments already recorded, on a PO ──
+const poLinkable=ref([]),poLinkLoading=ref(false);
+async function loadPoLinkable(){poLinkLoading.value=true;poLinkable.value=[];
+  try{poLinkable.value=await api('GET','/purchases/'+poDet.value._id+'/linkable?mode='+newStage.value.linkMode);}catch(e){alert(e.message);}
+  poLinkLoading.value=false;}
+async function savePrevPay(){const x=newStage.value;
+  if(!(n(x.amount)>0)){alert('Enter the amount');return;}
+  if(!x.date){alert('Enter the date it was paid');return;}
+  if(!String(x.billNo||'').trim()){alert('Enter the supplier\'s bill number');return;}
+  if(x.taxCode&&!(n(x.taxAmount)>0)){alert('Enter the tax amount (or choose No tax)');return;}
+  saving.value=true;
+  try{const u=await api('POST','/purchases/'+poDet.value._id+'/previous-payment',{date:x.date,amount:n(x.amount),billNo:String(x.billNo).trim(),description:x.description,
+      taxCode:x.taxCode,taxAmount:x.taxCode?n(x.taxAmount):0,taxClaim:!!x.taxClaim});
+    poDet.value={...u};poPayOpen.value=false;newStage.value={...newStage.value,amount:0,taxCode:'',taxAmount:'',description:''};loadPOs();}catch(e){alert(e.message);}
+  saving.value=false;}
+async function linkPoPay(x){
+  if(!String(newStage.value.billNo||'').trim()){alert('Enter the supplier\'s bill number first');return;}
+  if(!confirm('Link '+f(x.amount)+' ('+x.description+') to '+poDet.value.purchaseNo+'?\n\nNo money moves again; it now pays this order.'))return;
+  saving.value=true;
+  try{const u=await api('POST','/purchases/'+poDet.value._id+'/link-payment',{refType:x.refType,refId:x.refId,billNo:String(newStage.value.billNo).trim()});
+    poDet.value={...u};poPayOpen.value=false;loadPOs();}catch(e){alert(e.message);}
+  saving.value=false;}
 async function savePayStage(){
   if(!newStage.value.amount||newStage.value.amount<=0){alert('Enter amount');return;}
   {const pe=payAccountErr(newStage.value.paymentMode,newStage.value.cashAccount,newStage.value.bankAccount,newStage.value.reference,'out');if(pe){alert(pe==='Enter the cheque number'?'Enter the cheque number in Reference':pe);return;}}
@@ -2214,7 +2236,9 @@ async function savePayStage(){
   saving.value=false;
 }
 async function delPayStage(stageId){
-  if(!confirm('Remove this payment?'))return;
+  const st=(poDet.value.paymentStages||[]).find(x=>x._id===stageId)||{};
+  if(!confirm(st.linked?'Undo this link? The payment goes back to how it was recorded before (nothing is deleted, no money moves).'
+    :st.previous?'Remove this previous payment? The order owes it again.':'Remove this payment?'))return;
   try{
     const updated=await api('DELETE','/purchases/'+poDet.value._id+'/payment-stage/'+stageId);
     poDet.value={...updated};
@@ -2328,7 +2352,7 @@ const poTimeline=computed(()=>{
   const po=poDet.value;const ev=[];
   const modeName={bank:'bank',cash:'cash',cheque:'cheque',endorsed:'endorsed cheque'};
   for(const st of (po.paymentStages||[]))
-    ev.push({key:'p'+st._id,date:st.date,icon:'💰',text:'Payment — '+f(st.amount)+' — '+(modeName[st.paymentMode]||st.paymentMode),
+    ev.push({key:'p'+st._id,date:st.date,icon:st.previous?'🕘':st.linked?'🔗':'💰',text:(st.previous?'Paid before StoreOS — ':st.linked?'Linked payment — ':'Payment — ')+f(st.amount)+(st.previous?'':' — '+(modeName[st.paymentMode]||st.paymentMode))+(st.previous&&st.taxAmount?' · '+st.taxCode+' '+f(st.taxAmount)+(st.taxClaim?' (this month\'s tax statement)':' (not claimed here)'):''),
       sub:[st.billNo?'Supplier bill '+st.billNo:'',st.description,st.reference?'#'+st.reference:''].filter(Boolean).join(' · '),undo:()=>delPayStage(st._id),undoLabel:'Undo'});
   for(const rc of (po.receipts||[])){
     const qty=(rc.lines||[]).reduce((s,l)=>s+n(l.qty),0);
@@ -2506,7 +2530,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
