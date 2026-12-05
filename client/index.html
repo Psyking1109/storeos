@@ -3655,8 +3655,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <tbody>
             <tr v-for="(item,i) in nPO.items" :key="i">
               <td style="min-width:130px"><input v-model="item.productName" class="fc" placeholder="Item name"/></td>
-              <td style="width:65px"><input v-model="item.qty" type="number" step="0.01" class="fc" @input="calcPO()" @blur="item.qty=+item.qty||0"/></td>
-              <td style="width:55px"><input v-model="item.unit" class="fc" placeholder="pcs"/></td>
+              <td style="width:65px"><input v-model="item.qty" type="number" step="0.01" class="fc" @input="calcPO()" @blur="item.qty=+item.qty||0"/>
+                <div v-if="item.looseMode" class="po-loosehint" style="font-size:10px;color:var(--tx3);white-space:nowrap">{{poLooseHint(item)}}</div></td>
+              <td style="width:55px"><input v-model="item.unit" class="fc" placeholder="pcs" :disabled="item.allowLoose"/>
+                <button v-if="item.allowLoose" type="button" class="btn btn-sm po-loose" :class="item.looseMode?'btn-p':'btn-o'" style="padding:1px 5px;font-size:10px;margin-top:2px;white-space:nowrap" @click="togglePoLoose(item,calcPO)" :title="item.looseMode?'Buying loose ('+item.looseUnit+'); '+item.looseConversion+' '+item.looseUnit+' = 1 '+item.baseUnit+'. Click for full '+item.baseUnit:'Buying full '+item.baseUnit+'. Click to buy loose ('+item.looseUnit+')'">{{item.looseMode?'Loose '+item.looseUnit:'Full '+item.baseUnit}}</button></td>
               <template v-if="nPO.purchaseType==='import'">
                 <td style="width:110px"><input v-model="item.unitCostForeign" type="number" step="0.01" class="fc" @input="calcPO()" @blur="item.unitCostForeign=+item.unitCostForeign||0" placeholder="0"/></td>
                 <td style="width:90px"><div class="fc" style="background:var(--sur2);font-family:var(--fm);font-size:12px;padding:4px 6px;text-align:right">{{f((item.unitCostForeign||0)*(nPO.exchangeRate||1))}}</div></td>
@@ -3952,6 +3954,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                   <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right">
                     <input v-if="!poDet.isFinalized" v-model="item.qty" type="number" min="0" step="0.01" class="fc" style="padding:3px 6px;width:70px;text-align:right;font-family:var(--fm)" @input="calcPodet()" @blur="item.qty=+item.qty||0"/>
                     <span v-else style="font-family:var(--fm)">{{item.qty}} {{item.unit}}</span>
+                    <div v-if="item.allowLoose||item.looseMode" style="margin-top:2px;display:flex;gap:4px;justify-content:flex-end;align-items:center">
+                      <span v-if="item.looseMode" style="font-size:10px;color:var(--tx3)">{{item.unit}} {{poLooseHint(item)}}</span>
+                      <button v-if="!poDet.isFinalized&&item.allowLoose&&!(item.receivedQty>0)" type="button" class="btn btn-sm" :class="item.looseMode?'btn-p':'btn-o'" style="padding:1px 5px;font-size:10px" @click="togglePoLoose(item,calcPodet)">{{item.looseMode?'Loose '+item.looseUnit:'Full '+item.baseUnit}}</button>
+                    </div>
                   </td>
                   <td v-if="poDet.receiptMode==='staged'" style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm)" :class="(item.receivedQty||0)>=item.qty?'cg':'cm'">{{item.receivedQty||0}}</td>
                   <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right">
@@ -4005,7 +4011,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <thead><tr><th style="text-align:left">Item</th><th style="text-align:right">Ordered</th><th style="text-align:right">Already received</th><th style="text-align:right">Receive now</th></tr></thead>
         <tbody>
           <tr v-for="l in recvLines" :key="l.lineIndex">
-            <td>{{l.productName}}</td><td class="mn" style="text-align:right">{{l.ordered}}</td><td class="mn" style="text-align:right">{{l.received}}</td>
+            <td>{{l.productName}}</td><td class="mn" style="text-align:right">{{l.ordered}} {{l.unit}}</td><td class="mn" style="text-align:right">{{l.received}} {{l.unit}}</td>
             <td style="text-align:right"><input v-model="l.now" type="number" min="0" :max="l.ordered-l.received" step="0.01" class="fc" style="width:100px;text-align:right" :disabled="l.received>=l.ordered"/></td>
           </tr>
         </tbody>

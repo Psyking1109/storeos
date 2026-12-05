@@ -87,7 +87,7 @@ function distributeLanding(items, landingCosts) {
   for (const lc of landingCosts) {
     const amt = lc.kind ? (lc.landedAmount || 0) : (lc.amount || 0);
     if (!amt || !items.length) continue;
-    let w = lc.method === 'qty' ? items.map(i => i.qty || 0) : lc.method === 'equal' ? items.map(() => 1) : items.map(i => i.lineTotal || 0);
+    let w = lc.method === 'qty' ? items.map(i => fullQty(i, i.qty || 0)) : lc.method === 'equal' ? items.map(() => 1) : items.map(i => i.lineTotal || 0);
     let tw = w.reduce((s, x) => s + x, 0);
     if (!tw) { w = items.map(() => 1); tw = items.length; }
     w.forEach((x, k) => { shares[k] += amt * x / tw; });
@@ -104,6 +104,21 @@ async function purchaseContext() {
 }
 
 const r2 = x => Math.round(x * 100) / 100;
+// Lines bought loose (kg…): their quantity in the product's full units (bags…), and the cost of one full unit
+const looseConv = it => (it && it.looseMode && Number(it.looseConversion) > 0 ? Number(it.looseConversion) : 0);
+const fullQty = (it, q) => (looseConv(it) ? q / looseConv(it) : q);
+const fullCost = it => (it.finalUnitCost || it.unitCost || 0) * (looseConv(it) || 1);
+// Stock in or out for a line: loose lines move loose stock (whole units carried over, as Inventory does)
+async function moveLineStock(it, q, sign) {
+  if (!it.product || !q) return;
+  const conv = looseConv(it);
+  if (!conv) { await Product.findByIdAndUpdate(it.product, { $inc: { stock: sign * q } }); return; }
+  const prod = await Product.findById(it.product);
+  if (!prod) return;
+  const pc = prod.allowLoose && prod.looseConversion > 0 ? prod.looseConversion : conv;
+  const loose = (prod.stock || 0) * pc + (prod.looseStock || 0) + sign * q * (pc / conv);
+  await Product.findByIdAndUpdate(it.product, { $set: Product.splitLoose(0, loose, pc) });
+}
 const asBool = v => v === true || v === 'true';
 const unset = v => v === undefined || v === null || v === '';
 
@@ -627,10 +642,10 @@ router.post('/:id/receipts', async (req, res) => {
     for (const l of lines) {
       const it = po.items[l.lineIndex];
       it.receivedQty = (it.receivedQty || 0) + l.qty;
-      if (po.updateStock !== false && it.product)
-        await Product.findByIdAndUpdate(it.product, untracked.has(String(it.product))
-          ? { $set: { costPrice: it.finalUnitCost || it.unitCost } }
-          : { $inc: { stock: l.qty }, $set: { costPrice: it.finalUnitCost || it.unitCost } });
+      if (po.updateStock !== false && it.product) {
+        if (!untracked.has(String(it.product))) await moveLineStock(it, l.qty, +1);
+        await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it) } });
+      }
     }
     po.receipts.push({ date: req.body.date ? new Date(req.body.date) : new Date(), note: req.body.note || '', billNo, lines });
     if (!po.supplierBillNo) po.supplierBillNo = billNo;
@@ -651,15 +666,16 @@ router.delete('/:id/receipts/:receiptId', async (req, res) => {
 
     // Stock check first, per product (a product can appear on more than one line)
     if (po.updateStock !== false) {
-      const take = {};
-      for (const l of rc.lines) { const it = po.items[l.lineIndex]; if (it && it.product) take[it.product] = (take[it.product] || 0) + l.qty; }
+      const take = {};   // per product, in full units (loose lines converted)
+      for (const l of rc.lines) { const it = po.items[l.lineIndex]; if (it && it.product) take[it.product] = (take[it.product] || 0) + fullQty(it, l.qty); }
       for (const pid of await untrackedIds(Object.keys(take))) delete take[pid];
       for (const [pid, q] of Object.entries(take)) {
         const prod = await Product.findById(pid);
-        if (prod && (prod.stock || 0) < q - 1e-9)
-          return res.status(400).json({ error: `Can't undo: ${prod.name} has only ${prod.stock} in stock but this receipt added ${q}. Some may already be sold.` });
+        const have = prod ? (prod.stock || 0) + (prod.allowLoose && prod.looseConversion > 0 ? (prod.looseStock || 0) / prod.looseConversion : 0) : 0;
+        if (prod && have < q - 1e-6)
+          return res.status(400).json({ error: `Can't undo: ${prod.name} has only ${+have.toFixed(3)} in stock but this receipt added ${+q.toFixed(3)}. Some may already be sold.` });
       }
-      for (const [pid, q] of Object.entries(take)) await Product.findByIdAndUpdate(pid, { $inc: { stock: -q } });
+      for (const l of rc.lines) { const it = po.items[l.lineIndex]; if (it && it.product && take[it.product] !== undefined) await moveLineStock(it, l.qty, -1); }
     }
     for (const l of rc.lines) { const it = po.items[l.lineIndex]; if (it) it.receivedQty = Math.max(0, (it.receivedQty || 0) - l.qty); }
     po.receipts.pull(rc._id);
@@ -725,8 +741,8 @@ router.put('/:id', async (req, res) => {
     // Older purchases added stock at creation: keep stock in step when their quantities change
     if (po.receiptMode !== 'staged' && po.updateStock !== false && touchItems) {
       const delta = {};
-      for (const it of oldItems) if (it.product) delta[it.product] = (delta[it.product] || 0) - (it.qty || 0);
-      for (const it of items) if (it.product) delta[it.product] = (delta[it.product] || 0) + (it.qty || 0);
+      for (const it of oldItems) if (it.product) delta[it.product] = (delta[it.product] || 0) - fullQty(it, it.qty || 0);
+      for (const it of items) if (it.product) delta[it.product] = (delta[it.product] || 0) + fullQty(it, it.qty || 0);
       for (const pid of await untrackedIds(Object.keys(delta))) delete delta[pid];
       for (const [pid, d] of Object.entries(delta)) {
         if (d >= 0) continue;
@@ -763,7 +779,7 @@ router.put('/:id', async (req, res) => {
     // Extra costs change the real unit cost of goods already on the shelf
     for (const it of po.items) {
       const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
-      if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: it.finalUnitCost || it.unitCost } });
+      if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it) } });
     }
     res.json(po);
   } catch (err) { res.status(400).json({ error: err.message }); }
@@ -799,7 +815,7 @@ async function repostTaxes(po, overrides, code, claimable) {
   await Ledger.insertMany(rows);
   for (const it of po.items) {
     const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
-    if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: it.finalUnitCost || it.unitCost } });
+    if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it) } });
   }
   return po;
 }

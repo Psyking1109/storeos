@@ -1531,7 +1531,21 @@ async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least
   saving.value=true;mErr.value='';try{const r=await api('POST','/invoices',body);mInv.value=false;loadInvs();if(r&&r.warning)alert(r.warning);}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delInv(id){if(!confirm('Delete invoice?'))return;try{await api('DELETE','/invoices/'+id);loadInvs();}catch(e){alert(e.message);}}
 async function srchProdsPO(){if(!poSrch.value.trim()){poSrchRes.value=[];return;}try{poSrchRes.value=suppBrandsFirst(await api('GET','/products?search='+encodeURIComponent(poSrch.value)+'&limit=12'),nPO.value.supplier).slice(0,8);}catch(e){}}
-function addProdToPO(p){const isImp=nPO.value.purchaseType==='import';nPO.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0});poSrch.value='';poSrchRes.value=[];calcPO();}
+// Purchase lines of a product that is sold loose (Inventory: units per full unit) can be bought Full or Loose
+const poLooseFields=p=>({allowLoose:!!(p.allowLoose&&p.looseConversion>0),looseMode:false,looseConversion:n(p.looseConversion)||0,looseUnit:p.looseUnit||'',baseUnit:p.unit||'pcs'});
+// Full ⇄ Loose: the same amount, in the other unit (10 bags ⇄ 250 kg); cost per unit follows
+function togglePoLoose(item,recalc){
+  const c=n(item.looseConversion);if(!(c>0))return;
+  if((item.receivedQty||0)>0){alert('Goods have been received on this line, so its unit can\'t change.');return;}
+  const toLoose=!item.looseMode;const k=toLoose?c:1/c;
+  item.looseMode=toLoose;item.unit=toLoose?(item.looseUnit||'kg'):(item.baseUnit||'pcs');
+  item.qty=Math.round(n(item.qty)*k*1000)/1000;item.unitCost=Math.round(n(item.unitCost)/k*10000)/10000;item.unitCostForeign=Math.round(n(item.unitCostForeign)/k*10000)/10000;
+  recalc();
+}
+// "= 10 bags + 10 kg" for a loose line
+function poLooseHint(item){const c=n(item.looseConversion);if(!item.looseMode||!(c>0))return '';const q=n(item.qty),full=Math.floor(q/c+1e-9),rest=Math.round((q-full*c)*1000)/1000;
+  return '= '+full+' '+(item.baseUnit||'')+(rest?' + '+rest+' '+(item.looseUnit||''):'');}
+function addProdToPO(p){const isImp=nPO.value.purchaseType==='import';nPO.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0,...poLooseFields(p)});poSrch.value='';poSrchRes.value=[];calcPO();}
 function addTaxToPOLine(item,code){if(!code||item.taxLines.some(tl=>tl.taxCode===code))return;const tr=txRates.value.find(t=>t.code===code);if(!tr)return;item.taxLines.push({taxCode:tr.code,taxName:tr.name,rate:tr.rate,amount:0});calcPO();}
 function calcPO(){
   if(!nPO.value||!nPO.value.items)return;const isImp=nPO.value.purchaseType==='import';const er=isImp?(nPO.value.exchangeRate||1):1;let subF=0,subL=0,totTax=0,lcTot=0;for(const item of nPO.value.items){if(isImp)item.unitCost=(item.unitCostForeign||0)*er;item.lineSubtotal=n(item.qty)*n(item.unitCost);subF+=(item.qty||0)*(item.unitCostForeign||0);let it=0;const incl=!!nPO.value.taxInclusive&&item.taxLines?.length;const net=incl?n(item.lineSubtotal)/(1+item.taxLines.reduce((s,tl)=>s+n(tl.rate),0)/100):n(item.lineSubtotal);if(item.taxLines?.length){item.taxLines=item.taxLines.map(tl=>{const a=net*(n(tl.rate)/100);it+=a;return{...tl,amount:a};});}item.taxAmount=it;item.lineTotal=incl?item.lineSubtotal:item.lineSubtotal+it;totTax+=it;subL+=net;}for(const lc of nPO.value.landingCosts){
@@ -2124,7 +2138,7 @@ function poDetAddItem(p){
   const isImp=poDet.value.purchaseType==='import';
   poDet.value.items.push({product:p._id,productName:p.name,sku:p.sku||'',qty:1,unit:p.unit||'pcs',
     unitCostForeign:isImp?0:p.costPrice,unitCost:p.costPrice,
-    taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0});
+    taxLines:[],taxAmount:0,lineSubtotal:0,lineTotal:0,landingCostShare:0,finalUnitCost:0,...poLooseFields(p)});
   poDetSrch.value='';poDetSrchRes.value=[];calcPoDet();
 }
 function poDetAddManualItem(){
@@ -2265,7 +2279,7 @@ const poPaidPct=computed(()=>{const t=n(poDet.value.total);return t>0?Math.min(1
 const mReceive=ref(false);const recvLines=ref([]);const recvDate=ref(today);const recvNote=ref('');
 const recvBillNo=ref('');
 function openReceive(){
-  recvLines.value=(poDet.value.items||[]).map((it,i)=>({lineIndex:i,productName:it.productName,ordered:n(it.qty),received:n(it.receivedQty),now:Math.max(0,n(it.qty)-n(it.receivedQty))}));
+  recvLines.value=(poDet.value.items||[]).map((it,i)=>({lineIndex:i,productName:it.productName,unit:it.unit||'',ordered:n(it.qty),received:n(it.receivedQty),now:Math.max(0,n(it.qty)-n(it.receivedQty))}));
   recvDate.value=today;recvNote.value='';recvBillNo.value=poDet.value.supplierBillNo||'';mErr.value='';mReceive.value=true;
 }
 async function saveReceive(){
@@ -2530,7 +2544,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

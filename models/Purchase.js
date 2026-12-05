@@ -15,6 +15,12 @@ const purchaseItemSchema = new mongoose.Schema({
   landingCostShare: { type: Number, default: 0 },
   finalUnitCost:{ type: Number, default: 0 },
   receivedQty:  { type: Number, default: 0 },   // staged purchases: how much has arrived so far
+  // Bought loose (kg…): qty and unit cost are per loose unit; looseConversion loose units make one full unit
+  allowLoose:      { type: Boolean, default: false },   // the product can be bought / sold loose
+  looseMode:       { type: Boolean, default: false },
+  looseConversion: { type: Number, default: 0 },
+  looseUnit:       { type: String, default: '' },
+  baseUnit:        { type: String, default: '' },
   customsDutyRate: { type: Number, default: 0 },
   customsDutyAmt:  { type: Number, default: 0 },
   cessRate:        { type: Number, default: 0 },
