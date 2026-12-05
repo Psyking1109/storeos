@@ -2196,7 +2196,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 </div>
 
 <!-- QUICK PRODUCT MODAL (create product without leaving PO form) -->
-<div class="mo" v-if="mQuickProd" @click.self="mQuickProd=false">
+<div class="mo" v-if="mQuickProd" @click.self="mQuickProd=false" style="z-index:1100">
   <div class="md md-lg"><div class="mh"><h3>➕ Create New Product</h3><button class="xbtn" @click="mQuickProd=false">×</button></div>
     <div class="mb">
       <div v-if="mErr" class="al al-d">{{mErr}}</div>
@@ -2256,7 +2256,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 
 
 <!-- CATEGORY MODAL -->
-<div class="mo" v-if="mCat" @click.self="mCat=false">
+<div class="mo" v-if="mCat" @click.self="mCat=false" style="z-index:1150">
   <div class="md" style="max-width:400px"><div class="mh"><h3>{{eCat._id?'Edit Category':'New Category'}}</h3><button class="xbtn" @click="mCat=false">×</button></div>
     <div class="mb">
       <div class="fg">
