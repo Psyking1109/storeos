@@ -17,7 +17,7 @@ const { formatIrd } = require('../utils/irdNumbering');
 const numbering = require('../utils/invoiceNumbering');
 const { loadTaxMap, saleTaxRows } = require('../utils/taxAccounts');
 const heldMoney = require('../utils/heldMoney');
-const { requirePermission } = require('../middleware/auth');
+const { requirePermission, hasPermission, noAccess } = require('../middleware/auth');
 const escapeRegex = require('../utils/escapeRegex');
 // Invoices, Proformas and Undelivered each have their own switch (Users screen)
 const listPermission = (req, res, next) => requirePermission(
@@ -773,6 +773,79 @@ router.patch('/:id/payment', requirePermission('invoices'), async (req, res) => 
     await receivePayment(inv, { ...req.body, amount: pay, drawer: req.body.chequeDrawer, date: date || new Date() });
     res.json(inv);
   } catch(err) { res.status(400).json({ error:err.message }); }
+});
+
+// ── A bill's payments, and undoing one taken on the invoice (at billing or with Pay) ──
+// Payments from elsewhere are listed with where to undo them: a customer receipt (Customers → Payment →
+// History), bank money linked to the bill (Banking → To link).
+const isInvPayRow = r => r.sourceType === 'invoice' && r.debit > 0 && ['cash', 'bank', 'cheque'].includes(r.accountType) && !/^(receipt|bankrcpt):/.test(r.narration || '');
+router.get('/:id/payments', requirePermission('invoices'), async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Not found' });
+    const rows = await Ledger.find({ sourceType: 'invoice', sourceId: inv._id }).sort({ date: 1, createdAt: 1 }).lean();
+    const chqs = await Cheque.find({ invoice: inv._id }).lean();
+    const used = new Set();
+    const out = [];
+    for (const r of rows) {
+      if (r.debit > 0 && ['cash', 'bank', 'cheque'].includes(r.accountType) && /^receipt:/.test(r.narration || '')) {
+        const rc = await CustomerReceipt.findById(r.narration.slice(8)).select('receiptNo').lean();
+        out.push({ kind: 'receipt', date: r.date, amount: r.debit, how: r.accountType === 'cheque' ? 'cheque' : r.account, ref: rc ? rc.receiptNo : '',
+          where: 'Customers → Payment → History' });
+      } else if (isInvPayRow(r)) {
+        let chq = null;
+        if (r.accountType === 'cheque') { chq = chqs.find(c => !used.has(String(c._id)) && Math.abs(c.amount - r.debit) < 0.005) || null; if (chq) used.add(String(chq._id)); }
+        out.push({ kind: 'invoice', id: r._id, date: r.date, amount: r.debit, how: r.accountType === 'cheque' ? 'cheque' + (chq ? ' #' + chq.chequeNo : '') : r.account,
+          chequeStatus: chq ? chq.status : '', undoable: !chq || chq.status === 'pending' });
+      } else if (r.credit > 0 && r.account === 'Accounts Receivable' && /^bankrcpt:/.test(r.narration || '')) {
+        const br = await BankReceipt.findById(r.narration.split(':')[1]).select('receiptNo bankName').lean();
+        out.push({ kind: 'bankrcpt', date: r.date, amount: r.credit, how: br ? 'bank money ' + br.bankName : 'bank money', ref: br ? br.receiptNo : '', where: 'Banking → To link' });
+      }
+    }
+    // paid from the customer's advance credit (no ledger row)
+    for (const rc of await CustomerReceipt.find({ paymentMode: 'advance', 'allocations.invoice': inv._id }).lean())
+      for (const a of rc.allocations || []) if (a.kind === 'invoice' && String(a.invoice) === String(inv._id))
+        out.push({ kind: 'receipt', date: rc.date, amount: a.amount, how: 'advance credit', ref: rc.receiptNo, where: 'Customers → Payment → History' });
+    res.json(out);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// DELETE a payment taken on the invoice: the money comes back out of the till / bank (a cheque in hand is
+// removed), the bill and the customer owe it again, and its two ledger rows go
+router.delete('/:id/payments/:rowId', requirePermission('invoices'), async (req, res) => {
+  try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.params.rowId)) return res.status(400).json({ error: 'Invalid ID format' });
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Not found' });
+    const row = await Ledger.findById(req.params.rowId);
+    if (!row || String(row.sourceId) !== String(inv._id) || !isInvPayRow(row)) return res.status(400).json({ error: 'That is not a payment taken on this invoice' });
+    const amt = row.debit;
+    const ar = await Ledger.findOne({ sourceType: 'invoice', sourceId: inv._id, account: 'Accounts Receivable', credit: amt, description: row.description,
+      date: row.date, narration: row.narration || '' });
+    if (!ar) return res.status(400).json({ error: 'Could not find the other half of this payment; nothing was changed.' });
+    if (row.accountType === 'bank' && await BankStatementLine.exists({ 'matches.refId': inv._id }))
+      return res.status(400).json({ error: 'This invoice is matched to a bank statement line. Undo that reconciliation first.' });
+    if (row.accountType === 'cheque') {
+      const chqs = await Cheque.find({ invoice: inv._id, postedBy: 'invoice' });
+      const chq = chqs.find(c => c.status === 'pending' && Math.abs(c.amount - amt) < 0.005);
+      if (!chq) {
+        const other = chqs.find(c => Math.abs(c.amount - amt) < 0.005);
+        return res.status(400).json({ error: other ? `Cheque #${other.chequeNo} is already ${other.status}. Reverse it on the Cheques page instead.` : 'The cheque for this payment was not found.' });
+      }
+      await Cheque.deleteOne({ _id: chq._id });
+    } else {
+      const Model = row.accountType === 'bank' ? BankAccount : CashAccount;
+      const acc = await Model.findOne({ name: row.account }) || (row.accountType === 'cash' && inv.cashAccount ? await CashAccount.findById(inv.cashAccount) : null);
+      if (acc) await Model.updateOne({ _id: acc._id }, { $inc: { currentBalance: -amt } });
+    }
+    await Ledger.deleteMany({ _id: { $in: [row._id, ar._id] } });
+    inv.paid = Math.max(0, Math.round(((inv.paid || 0) - amt) * 100) / 100);
+    await inv.save();   // balance / status follow
+    if (inv.customer) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: amt } });
+    res.json(inv);
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
 // DELETE invoice / proforma / credit note

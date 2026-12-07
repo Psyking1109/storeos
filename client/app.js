@@ -2024,7 +2024,14 @@ function applyInvTypeTaxesToItems(){applyInvTaxes();}
 
 
 // ── INVOICE DETAIL ─────────────────────────────────────────────────────────
-function openInvDetail(inv){invDet.value={...inv};mInvDetail.value=true;}
+function openInvDetail(inv){invDet.value={...inv};mInvDetail.value=true;loadInvPays();}
+// The bill's payments: invoice ones can be undone here; others say where they are undone
+const invPays=ref([]);
+async function loadInvPays(){invPays.value=[];if(!invDet.value||invDet.value.type!=='invoice')return;
+  try{invPays.value=await api('GET','/invoices/'+invDet.value._id+'/payments');}catch(e){}}
+async function undoInvPay(p){
+  if(!confirm('Undo this payment of '+f(p.amount)+' ('+p.how+')?\n\n'+(p.how.startsWith('cheque')?'The cheque is removed from Cheques':'The money comes back out of '+p.how)+', and '+invDet.value.invoiceNo+' owes it again.'))return;
+  try{invDet.value=await api('DELETE','/invoices/'+invDet.value._id+'/payments/'+p.id);loadInvPays();loadInvs();loadCas();loadBaccs();}catch(e){alert(e.message);}}
 
 // ── DOCUMENT FLOW: Proforma → Invoice conversion ──────────────────
 const converting=ref(false);
@@ -2060,7 +2067,7 @@ async function saveDelivery(){
     mDelivery.value=false;
     loadInvs();
     // the bill opens with its delivery notes, the new one first in line to print
-    invDet.value=updated;mInvDetail.value=true;
+    invDet.value=updated;mInvDetail.value=true;loadInvPays();
   }catch(e){alert(e.message);}
   delivering.value=false;
 }
@@ -2546,7 +2553,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

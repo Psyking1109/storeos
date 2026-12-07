@@ -4202,6 +4202,19 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         </tr>
       </tbody>
     </table></div>
+    <!-- Payments on this bill -->
+    <div v-if="invDet.type==='invoice'&&invPays.length" class="inv-pays" style="margin-bottom:12px;border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:6px">Payments</div>
+      <div v-for="(p,pi) in invPays" :key="pi" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:3px 0;border-top:1px solid var(--brd)" :style="pi?'':'border-top:none'">
+        <span class="mn cm" style="font-size:11px;width:84px">{{fd(p.date)}}</span>
+        <span style="flex:1">{{p.how}}<span v-if="p.ref" class="mn" style="color:var(--tx3)"> · {{p.ref}}</span>
+          <span v-if="p.chequeStatus&&p.chequeStatus!=='pending'" class="badge bpend" style="font-size:9px;margin-left:4px">{{p.chequeStatus}}</span></span>
+        <span class="mn" style="color:var(--grn)">{{f(p.amount)}}</span>
+        <button v-if="p.kind==='invoice'&&p.undoable&&perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="undoInvPay(p)" title="Undo this payment (a wrong entry)">↩ Undo</button>
+        <span v-else-if="p.kind==='invoice'&&!p.undoable" style="font-size:11px;color:var(--tx3)">reverse on Cheques</span>
+        <span v-else-if="p.where" style="font-size:11px;color:var(--tx3)">undo in {{p.where}}</span>
+      </div>
+    </div>
     <!-- Delivery notes: one per delivery -->
     <div v-if="invDet.type==='invoice'&&deliveryNotes(invDet).length" style="margin-bottom:12px;border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px">
       <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:6px">Delivery notes</div>
