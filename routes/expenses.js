@@ -5,15 +5,38 @@ const CashAccount = require('../models/CashAccount');
 const BankAccount = require('../models/BankAccount');
 const Ledger      = require('../models/Ledger');
 const Cheque      = require('../models/Cheque');
-const { requireAuth, requireRole } = require('../middleware/auth');
+const { requireAuth, requireRole, hasPermission, noAccess } = require('../middleware/auth');
+const { deleteJournal } = require('../utils/journal');
+
+// Expenses paid with "− Out" on a till / bank (or a journal, or a bank transaction against an expense account):
+// they are journal entries, not Expense records. Listed with the expenses so the page shows every expense.
+async function journalExpenses(dateQ, accountName) {
+  const q = { accountType: 'expense', debit: { $gt: 0 }, sourceType: { $in: ['journal', 'bank'] } };
+  if (dateQ) q.date = dateQ;
+  if (accountName) q.account = accountName;
+  const rows = await Ledger.find(q).lean();
+  const out = [];
+  for (const r of rows) {
+    const money = await Ledger.findOne({ sourceType: r.sourceType, sourceId: r.sourceId, _id: { $ne: r._id }, credit: r.debit,
+      accountType: { $in: ['cash', 'bank', 'cheque'] } }).lean();
+    if (!money) continue;   // not paid (e.g. on credit)
+    out.push({ _id: r._id, source: r.sourceType === 'bank' ? 'banktx' : 'journal', sourceId: r.sourceId, date: r.date,
+      ledgerAccountName: r.account, description: r.description, vendor: '', reference: r.reference || '', amount: r.debit,
+      paymentMethod: money.accountType, accountName: money.account, chequeNo: money.accountType === 'cheque' ? (r.reference || '') : '' });
+  }
+  return out;
+}
 
 router.get('/', requireAuth, async (req, res) => {
   try {
-    const { from, to, category } = req.query;
+    const { from, to, category, ledgerAccount } = req.query;
     let q = {};
     if (category) q.category = category;
+    if (ledgerAccount) q.ledgerAccountName = ledgerAccount;   // the account filter (by name)
     if (from || to) { q.date = {}; if (from) q.date.$gte = new Date(from); if (to) { const d = new Date(to); d.setHours(23,59,59); q.date.$lte = d; } }
-    res.json(await Expense.find(q).sort({ date: -1 }));
+    const docs = (await Expense.find(q).sort({ date: -1 })).map(e => ({ ...(e.toObject ? e.toObject() : e), source: 'expense' }));
+    const viaOut = category ? [] : await journalExpenses(q.date, ledgerAccount);
+    res.json([...docs, ...viaOut].sort((a, b) => new Date(b.date) - new Date(a.date)));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -96,6 +119,19 @@ router.post('/', requireAuth, async (req, res) => {
     }
     res.status(201).json(expense);
   } catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// DELETE an expense paid with "− Out" (a journal entry): both sides go and the till / bank gets the money back
+router.delete('/entry/:ledgerId', requireAuth, async (req, res) => {
+  try {
+    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!mongoose.isValidObjectId(req.params.ledgerId)) return res.status(400).json({ error: 'Invalid ID format' });
+    const row = await Ledger.findById(req.params.ledgerId);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (row.sourceType === 'bank') return res.status(400).json({ error: 'This was a bank transaction. Delete it from Banking → Transactions.' });
+    await deleteJournal(row._id);
+    res.json({ message: 'Deleted, money put back' });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
 router.delete('/:id', requireAuth, requireRole('admin','manager'), async (req, res) => {

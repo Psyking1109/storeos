@@ -793,9 +793,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <td><span class="badge bpend" style="font-size:10px">{{e.ledgerAccountName||e.category||'—'}}</span></td>
           <td style="color:var(--txt)">{{e.description}}</td>
           <td style="color:var(--tx2);font-size:12px">{{e.vendor||'—'}}</td>
-          <td class="mn cm" style="font-size:11px">{{e.paymentMethod}}<span v-if="e.chequeNo"> #{{e.chequeNo}}</span></td>
+          <td class="mn cm" style="font-size:11px">{{e.paymentMethod}}<span v-if="e.chequeNo"> #{{e.chequeNo}}</span><div v-if="e.accountName" style="font-size:10px">{{e.accountName}}</div>
+            <span v-if="e.source==='journal'||e.source==='banktx'" class="badge bpend" style="font-size:9px" title="Paid with − Out on a till / bank">− Out</span></td>
           <td style="text-align:right;font-family:var(--fm);font-weight:700;color:var(--red)">{{f(e.amount)}}</td>
-          <td><button class="btn btn-d btn-sm" @click="delExp(e._id)">Del</button></td>
+          <td><button v-if="e.source==='journal'?perm('canDeleteRecords'):e.source!=='banktx'" class="btn btn-d btn-sm" @click="delExp(e)">Del</button></td>
         </tr>
         <tr v-if="!exps.length"><td colspan="7" class="emp"><div class="eic">💸</div><div>No expenses. Create expense accounts in Chart of Accounts first.</div></td></tr>
       </tbody>

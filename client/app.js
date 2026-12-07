@@ -1776,7 +1776,9 @@ async function saveExp(){
   }catch(e){mErr.value=e.message;}
   saving.value=false;
 }
-async function delExp(id){if(!confirm('Delete expense?'))return;try{await api('DELETE','/expenses/'+id);loadExps();loadCas();loadBaccs();}catch(e){alert(e.message);}}
+async function delExp(x){const id=x&&x._id||x;const viaOut=x&&x.source==='journal';
+  if(!confirm(viaOut?'Delete this expense? It was paid with − Out: the entry goes and '+(x.accountName||'the account')+' gets the money back.':'Delete expense?'))return;
+  try{await api('DELETE',viaOut?'/expenses/entry/'+id:'/expenses/'+id);loadExps();loadCas();loadBaccs();}catch(e){alert(e.message);}}
 // Invoice Pay in several parts: Amount is the total; part 1 (Payment Mode) is what's left after the others
 const payExtra=ref([]);
 const payFirstPart=computed(()=>Math.round((n(payAmt.value)-payExtra.value.reduce((s,x)=>s+n(x.amount),0))*100)/100);
