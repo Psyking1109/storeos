@@ -6,23 +6,33 @@ const BankAccount = require('../models/BankAccount');
 const Ledger      = require('../models/Ledger');
 const Cheque      = require('../models/Cheque');
 const { requireAuth, requireRole, hasPermission, noAccess } = require('../middleware/auth');
-const { deleteJournal } = require('../utils/journal');
+const { deleteJournal, LEGACY_MONEY } = require('../utils/journal');
 
 // Expenses paid with "− Out" on a till / bank (or a journal, or a bank transaction against an expense account):
 // they are journal entries, not Expense records. Listed with the expenses so the page shows every expense.
 async function journalExpenses(dateQ, accountName) {
-  const q = { accountType: 'expense', debit: { $gt: 0 }, sourceType: { $in: ['journal', 'bank'] } };
+  const q = { accountType: 'expense', debit: { $gt: 0 }, sourceType: { $in: ['journal', 'bank', 'manual'] } };
   if (dateQ) q.date = dateQ;
   if (accountName) q.account = accountName;
   const rows = await Ledger.find(q).lean();
   const out = [];
   for (const r of rows) {
-    const money = await Ledger.findOne({ sourceType: r.sourceType, sourceId: r.sourceId, _id: { $ne: r._id }, credit: r.debit,
-      accountType: { $in: ['cash', 'bank', 'cheque'] } }).lean();
-    if (!money) continue;   // not paid (e.g. on credit)
+    let method, accName;
+    if (r.sourceId) {
+      const money = await Ledger.findOne({ sourceType: r.sourceType, sourceId: r.sourceId, _id: { $ne: r._id }, credit: r.debit,
+        accountType: { $in: ['cash', 'bank', 'cheque'] } }).lean();
+      if (money) { method = money.accountType; accName = money.account; }
+    } else {
+      // older entries (before the till / bank screens were reworked): the money side is "Cash - <till>" /
+      // "Bank - <bank>" with nothing tying the two rows together but description, date and amount
+      const twins = await Ledger.find({ sourceType: r.sourceType, description: r.description, date: r.date, credit: r.debit, _id: { $ne: r._id } }).lean();
+      const m = twins.find(x => LEGACY_MONEY.test(x.account || '') || ['cash', 'bank', 'cheque'].includes(x.accountType));
+      if (m) { const lg = LEGACY_MONEY.exec(m.account || ''); method = lg ? lg[1].toLowerCase() : m.accountType; accName = lg ? lg[2] : m.account; }
+    }
+    if (!method) continue;   // not paid (e.g. on credit)
     out.push({ _id: r._id, source: r.sourceType === 'bank' ? 'banktx' : 'journal', sourceId: r.sourceId, date: r.date,
       ledgerAccountName: r.account, description: r.description, vendor: '', reference: r.reference || '', amount: r.debit,
-      paymentMethod: money.accountType, accountName: money.account, chequeNo: money.accountType === 'cheque' ? (r.reference || '') : '' });
+      paymentMethod: method, accountName: accName, chequeNo: method === 'cheque' ? (r.reference || '') : '' });
   }
   return out;
 }
