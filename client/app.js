@@ -1564,6 +1564,14 @@ function poSpreadPreview(items,lcs){
   }
   items.forEach((item,k)=>{item.landingCostShare=sh[k];item.finalUnitCost=(item.unitCost||0)+(item.qty?sh[k]/item.qty:0);});
 }
+// Import lines: the line total in the foreign currency; typing it works out the unit cost (total ÷ qty)
+const lineTotF=item=>Math.round(n(item.qty)*n(item.unitCostForeign)*100)/100;
+function setLineTotF(item,val,recalc){
+  const v=n(val),q=n(item.qty);
+  if(!(q>0)){alert('Enter the quantity first');return;}
+  item.unitCostForeign=Math.round(v/q*1e6)/1e6;   // e.g. 200 L for 200 → 1.00 a litre
+  recalc();
+}
 // Exchange rate: a new import starts with the rate used last time (per currency); each order keeps its own
 const fxKey=cur=>'lastFxRate:'+String(cur||'USD').toUpperCase();
 function lastFxRate(cur){
@@ -2198,7 +2206,7 @@ function calcPoDet(){try{
     if(!lc.kind&&lc.currency&&lc.currency!=='LKR'&&lc.amountForeign)lc.amount=lc.amountForeign*er;
     if(!lcDirect(lc))lcNet+=n(lc.amount);
   }
-  poDet.value.subtotal=subL;poDet.value.taxAmount=totTax;
+  poDet.value.subtotalForeign=subF;poDet.value.subtotal=subL;poDet.value.taxAmount=totTax;
   poDet.value.landingCostTotal=lcNet;poDet.value.landingTaxTotal=lcTax;
   poDet.value.total=subL+totTax+lcNet+lcTax;
   poDet.value.balance=poDet.value.total-(poDet.value.paid||0);
@@ -2575,7 +2583,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,openQuickProdDet,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,stmtOpen,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,openQuickProdDet,lineTotF,setLineTotF,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,stmtOpen,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

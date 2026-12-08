@@ -3661,7 +3661,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div style="overflow-x:auto">
         <table class="itbl">
           <thead>
-            <tr v-if="nPO.purchaseType==='import'"><th>Product</th><th>Qty</th><th>Unit</th><th>Cost ({{nPO.currency||'USD'}})</th><th style="text-align:right">Cost (LKR)</th><th>Tax Lines</th><th style="text-align:right">Tax</th><th style="text-align:right">Line (LKR)</th><th></th></tr>
+            <tr v-if="nPO.purchaseType==='import'"><th>Product</th><th>Qty</th><th>Unit</th><th>Cost ({{nPO.currency||'USD'}})</th><th style="text-align:right">Cost (LKR)</th><th style="text-align:right" title="Type the line's total to work out the unit cost">Total ({{nPO.currency||'USD'}})</th><th>Tax Lines</th><th style="text-align:right">Tax</th><th style="text-align:right">Line (LKR)</th><th></th></tr>
             <tr v-else><th>Product</th><th>Qty</th><th>Unit</th><th>Unit Cost</th><th>Tax Lines</th><th style="text-align:right">Tax Amt</th><th style="text-align:right">Line Total</th><th></th></tr>
           </thead>
           <tbody>
@@ -3674,6 +3674,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
               <template v-if="nPO.purchaseType==='import'">
                 <td style="width:110px"><input v-model="item.unitCostForeign" type="number" step="0.01" class="fc" @input="calcPO()" @blur="item.unitCostForeign=+item.unitCostForeign||0" placeholder="0"/></td>
                 <td style="width:90px"><div class="fc" style="background:var(--sur2);font-family:var(--fm);font-size:12px;padding:4px 6px;text-align:right">{{f((item.unitCostForeign||0)*(nPO.exchangeRate||1))}}</div></td>
+                <td style="width:110px"><input :value="lineTotF(item)" type="number" step="0.01" class="fc po-ltf" style="text-align:right" @change="setLineTotF(item,$event.target.value,calcPO)" title="Type the line's total: the unit cost is worked out (total ÷ qty)"/></td>
               </template>
               <template v-else>
                 <td style="width:105px"><input v-model="item.unitCost" type="number" step="0.01" class="fc" @input="calcPO()" @blur="item.unitCost=+item.unitCost||0"/></td>
@@ -3964,6 +3965,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <th v-if="poDet.receiptMode==='staged'" style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)">Received</th>
                 <th v-if="poDet.purchaseType==='import'" style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)">Cost ({{poDet.currency||'USD'}})</th>
                 <th style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)">Cost (LKR)</th>
+                <th v-if="poDet.purchaseType==='import'" style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)" title="Type the line's total to work out the unit cost">Total ({{poDet.currency||'USD'}})</th>
                 <th style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--org);font-family:var(--fm);border-bottom:1px solid var(--brd)">Tax</th>
                 <th style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)">Total</th>
                 <th v-if="!poDet.isFinalized" style="padding:6px 9px;border-bottom:1px solid var(--brd);width:24px"></th>
@@ -3993,6 +3995,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                     <input v-else-if="!poDet.isFinalized" v-model="item.unitCost" type="number" min="0" step="0.01" class="fc" style="padding:3px 6px;width:100px;text-align:right;font-family:var(--fm)" @input="calcPodet()" @blur="item.unitCost=+item.unitCost||0"/>
                     <span v-else style="font-family:var(--fm)">{{f(item.unitCost)}}</span>
                   </td>
+                  <td v-if="poDet.purchaseType==='import'" style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right">
+                    <input v-if="!poDet.isFinalized" :value="lineTotF(item)" type="number" step="0.01" class="fc po-ltf" style="padding:3px 6px;width:110px;text-align:right;font-family:var(--fm)" @change="setLineTotF(item,$event.target.value,calcPodet)" title="Type the line's total: the unit cost is worked out (total ÷ qty)"/>
+                    <span v-else style="font-family:var(--fm)">{{f(lineTotF(item))}}</span>
+                  </td>
                   <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);color:var(--org)">
                     <div v-if="!poDet.isFinalized" class="po-taxes" style="display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap;margin-bottom:3px">
                       <span v-for="(tl,ti) in (item.taxLines||[])" :key="tl.taxCode" class="txbadge">{{tl.taxCode}} {{tl.rate}}%<span class="rm" style="cursor:pointer;margin-left:3px" @click="item.taxLines.splice(ti,1);calcPodet()" title="Remove this tax">×</span></span>
@@ -4006,6 +4012,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 </tr>
               </tbody>
             </table>
+          </div>
+          <div v-if="poDet.purchaseType==='import'" class="po-totf" style="display:flex;justify-content:flex-end;gap:18px;font-size:13px;margin:-4px 0 8px">
+            <span>Total ({{poDet.currency||'USD'}}): <strong class="mn ca">{{f((poDet.items||[]).reduce((t,i)=>t+lineTotF(i),0))}}</strong></span>
+            <span style="color:var(--tx3)">at {{f(poDet.exchangeRate)}} = <span class="mn">{{f(poDet.subtotal)}}</span> LKR</span>
           </div>
           <!-- Add item row (open purchases only) -->
           <div v-if="!poDet.isFinalized" style="margin-bottom:12px">
