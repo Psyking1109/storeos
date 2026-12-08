@@ -752,6 +752,14 @@ router.put('/:id', async (req, res) => {
       for (const [pid, d] of Object.entries(delta)) if (d) await Product.findByIdAndUpdate(pid, { $inc: { stock: d } });
     }
 
+    // Manage can change the exchange rate, currency and tax mode while the items are open
+    if (req.body.exchangeRate !== undefined && po.purchaseType === 'import') {
+      const er = Number(req.body.exchangeRate);
+      if (!(er > 0)) return res.status(400).json({ error: 'Enter the exchange rate' });
+      po.exchangeRate = er;
+    }
+    if (req.body.currency !== undefined && po.purchaseType === 'import') po.currency = String(req.body.currency || 'USD').trim() || 'USD';
+    if (req.body.taxInclusive !== undefined) po.taxInclusive = req.body.taxInclusive === true || req.body.taxInclusive === 'true';
     const data = { purchaseType: po.purchaseType, exchangeRate: po.exchangeRate, taxInclusive: po.taxInclusive, taxVersion: po.taxVersion || 0, paid: po.paid, items, landingCosts: costs, claimOverrides: po.claimOverrides || {} };
     const ctx = await purchaseContext();
     const totals = computePurchase(data, ctx);

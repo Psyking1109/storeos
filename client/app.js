@@ -853,15 +853,17 @@ const prodsByCategory=computed(()=>{
 
 // ── QUICK PRODUCT (create product without closing PO modal) ────────────────
 const mQuickProd=ref(false);
-function openQuickProd(){eProd.value={name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
+const quickProdFor=ref('po');
+function openQuickProdDet(){openQuickProd();quickProdFor.value='det';}
+function openQuickProd(){quickProdFor.value='po';eProd.value={name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
 async function saveQuickProd(){
   saving.value=true;mErr.value='';
   try{
     const p=await api('POST','/products',prodPayload());
     prods.value=[...prods.value,p].sort((a,b)=>a.name.localeCompare(b.name));
     mQuickProd.value=false;loadBrands();
-    // Auto-add to PO search results
-    poSrchRes.value=[p,...poSrchRes.value];
+    // opened from a purchase's Manage screen: straight onto its items; from New Purchase: top of the search results
+    if(quickProdFor.value==='det')poDetAddItem(p);else poSrchRes.value=[p,...poSrchRes.value];
   }catch(e){mErr.value=e.message;}
   saving.value=false;
 }
@@ -2196,6 +2198,8 @@ async function savePoDetItems(){
     const updated=await api('PUT','/purchases/'+poDet.value._id,{
       items:poDet.value.items,
       landingCosts:poDet.value.landingCosts,
+      taxInclusive:!!poDet.value.taxInclusive,
+      ...(poDet.value.purchaseType==='import'?{exchangeRate:n(poDet.value.exchangeRate),currency:poDet.value.currency||'USD'}:{}),
       subtotal:poDet.value.subtotal,
       taxAmount:poDet.value.taxAmount,
       landingCostTotal:poDet.value.landingCostTotal,
@@ -2218,7 +2222,7 @@ function poDetAddTaxToItem(item,code){
   calcPodet();
 }
 function openPODetail(po){
-  poDet.value={...po,items:(po.items||[]).map(i=>({...i,taxLines:[...(i.taxLines||[])]}))};poPayOpen.value=false;loadTxRates();
+  poDet.value={...po,taxInclusive:!!po.taxInclusive,currency:po.currency||'USD',items:(po.items||[]).map(i=>({...i,taxLines:[...(i.taxLines||[])]}))};poPayOpen.value=false;loadTxRates();
   const today2=ymd(new Date());
   newStage.value={kind:'new',linkMode:'bank',taxCode:'',taxAmount:'',taxClaim:true,amount:0,date:today2,paymentMode:'bank',description:'',reference:'',cashAccount:'',bankAccount:'',billNo:po.supplierBillNo||''};poLinkable.value=[];
   loadCas();loadBaccs();
@@ -2559,7 +2563,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,stmtOpen,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,openQuickProdDet,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,stmtOpen,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,
