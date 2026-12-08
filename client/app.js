@@ -1564,8 +1564,19 @@ function poSpreadPreview(items,lcs){
   }
   items.forEach((item,k)=>{item.landingCostShare=sh[k];item.finalUnitCost=(item.unitCost||0)+(item.qty?sh[k]/item.qty:0);});
 }
-function openNewPO(type){nPO.value=fPO(type);poSrch.value='';poSrchRes.value=[];mErr.value='';loadSupps();loadTxRates();loadCas();loadBaccs();mPO.value=true;}
+// Exchange rate: a new import starts with the rate used last time (per currency); each order keeps its own
+const fxKey=cur=>'lastFxRate:'+String(cur||'USD').toUpperCase();
+function lastFxRate(cur){
+  try{const v=Number(localStorage.getItem(fxKey(cur)));if(v>0)return v;}catch(e){}
+  const last=(pos.value||[]).filter(p=>p.purchaseType==='import'&&String(p.currency||'USD').toUpperCase()===String(cur||'USD').toUpperCase()&&n(p.exchangeRate)>1)
+    .sort((a,b)=>new Date(b.createdAt||b.date)-new Date(a.createdAt||a.date))[0];
+  return last?n(last.exchangeRate):0;
+}
+function rememberFxRate(cur,rate){if(n(rate)>0){try{localStorage.setItem(fxKey(cur),String(n(rate)));}catch(e){}}}
+function openNewPO(type){nPO.value=fPO(type);if(type==='import'){const r=lastFxRate(nPO.value.currency);if(r)nPO.value.exchangeRate=r;}
+  poSrch.value='';poSrchRes.value=[];mErr.value='';loadSupps();loadTxRates();loadCas();loadBaccs();mPO.value=true;}
 async function savePO(){if(!nPO.value.items.length){mErr.value='Add at least one item';return;}
+  if(nPO.value.purchaseType==='import')rememberFxRate(nPO.value.currency,nPO.value.exchangeRate);
   if(+nPO.value.paid>0&&!String(nPO.value.supplierBillNo||'').trim()){mErr.value='Enter the supplier\'s bill number (required when you pay)';return;}if(+nPO.value.paid>0){const pe=payAccountErr(nPO.value.paymentMode,nPO.value.cashAccount,nPO.value.bankAccount,nPO.value.chequeNo,'out');if(pe){mErr.value=pe;return;}}saving.value=true;mErr.value='';try{await api('POST','/purchases',nPO.value);mPO.value=false;loadPOs();}catch(e){mErr.value=e.message;}saving.value=false;}
 // Opening balance: + they owe us, − we owe them (an advance / credit). Dated when it was brought forward.
 function openCust(c){
@@ -2194,6 +2205,7 @@ function calcPoDet(){try{
 }catch(e){console.error('calcPoDet error:',e);}}
 async function savePoDetItems(){
   if(poDet.value.isFinalized)return;
+  if(poDet.value.purchaseType==='import')rememberFxRate(poDet.value.currency,poDet.value.exchangeRate);
   try{
     const updated=await api('PUT','/purchases/'+poDet.value._id,{
       items:poDet.value.items,
