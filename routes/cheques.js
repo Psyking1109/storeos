@@ -208,17 +208,17 @@ router.patch('/:id/status', async (req, res) => {
         const bankName = acc ? acc.name : (chq.accountName || 'Bank');
         if (acc) {
           await BankAccount.findByIdAndUpdate(acc._id, { $inc: { currentBalance: -chq.amount } });
-          await BankTx.create({ date: new Date(), type: 'withdrawal', account: acc._id, accountName: acc.name, amount: chq.amount,
+          await BankTx.create({ date: when(req.body.date), type: 'withdrawal', account: acc._id, accountName: acc.name, amount: chq.amount,
             description: `Cheque returned unpaid #${chq.chequeNo} — ${chq.party}`, reference: chq.chequeNo, chequeNo: chq.chequeNo, source: 'cheque', cleared: true });
         }
-        await rows(chq, new Date(), `Cheque bounced #${chq.chequeNo}`, [
+        await rows(chq, when(req.body.date), `Cheque bounced #${chq.chequeNo}`, [
           { account: contra.account, accountType: contra.accountType, debit: chq.amount, credit: 0 },
           { account: bankName, accountType: 'bank', debit: 0, credit: chq.amount },
         ]);
         if (settlesParty) await owesAgain(chq);
       } else if (status === 'cancelled' || status === 'returned') {
         if (prev !== 'pending') return bad();
-        await rows(chq, new Date(), `Cheque ${status} #${chq.chequeNo}`, [
+        await rows(chq, when(req.body.date), `Cheque ${status} #${chq.chequeNo}`, [
           { account: contra.account, accountType: contra.accountType, debit: chq.amount, credit: 0 },
           { account: RECV, accountType: 'cheque', debit: 0, credit: chq.amount },
         ]);
@@ -239,7 +239,7 @@ router.patch('/:id/status', async (req, res) => {
         chq.account = acc._id; chq.accountName = acc.name; chq.clearedDate = when(clearedDate);
       } else if (['bounced', 'cancelled', 'returned'].includes(status)) {
         if (prev !== 'pending') return bad();
-        await rows(chq, new Date(), `Cheque ${status} #${chq.chequeNo}`, [
+        await rows(chq, when(req.body.date), `Cheque ${status} #${chq.chequeNo}`, [
           { account: PAYB, accountType: 'cheque', debit: chq.amount, credit: 0 },
           { account: contra.account, accountType: contra.accountType, debit: 0, credit: chq.amount },
         ]);
@@ -254,6 +254,27 @@ router.patch('/:id/status', async (req, res) => {
 
     chq.status = status;
     log(chq, status, note);
+    await chq.save();
+    res.json(chq);
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// PATCH the date a received cheque was deposited (marked on the wrong day): its deposit entries, the bank
+// transaction and the cheque move to that date — the Daily Report, bank statement and accounts follow
+router.patch('/:id/deposit-date', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
+    const chq = await Cheque.findById(req.params.id);
+    if (!chq) return res.status(404).json({ error: 'Not found' });
+    if (chq.direction !== 'received' || !['deposited', 'cleared'].includes(chq.status)) return res.status(400).json({ error: 'Only a deposited cheque has a deposit date' });
+    const d = req.body.date ? new Date(req.body.date) : null;
+    if (!d || isNaN(d)) return res.status(400).json({ error: 'Enter the date it was deposited' });
+    if (chq.clearedDate && d > new Date(chq.clearedDate)) return res.status(400).json({ error: 'The deposit date can\'t be after the date it cleared' });
+    await Ledger.updateMany({ sourceType: 'cheque', sourceId: chq._id, description: /^Cheque deposited/ }, { $set: { date: d } });
+    await BankTx.updateMany({ chequeNo: chq.chequeNo, source: 'cheque', type: 'deposit', amount: chq.amount, ...(chq.account ? { account: chq.account } : {}) }, { $set: { date: d } });
+    const was = chq.depositedDate;
+    chq.depositedDate = d;
+    log(chq, 'deposit date', `Deposit date changed${was ? ' from ' + new Date(was).toISOString().slice(0, 10) : ''} to ${d.toISOString().slice(0, 10)}`);
     await chq.save();
     res.json(chq);
   } catch (err) { res.status(400).json({ error: err.message }); }

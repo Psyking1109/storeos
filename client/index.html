@@ -933,6 +933,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                   <option v-if="c.status==='pending'" value="deposited">Deposit to bank</option>
                   <option v-if="c.status==='pending'" value="endorse">Endorse / pass on…</option>
                   <option v-if="c.status==='deposited'" value="cleared">Cleared</option>
+                  <option v-if="['deposited','cleared'].includes(c.status)" value="depdate">Change deposit date…</option>
                   <option v-if="['deposited','cleared'].includes(c.status)" value="bounced">Bounced</option>
                   <option v-if="c.status==='pending'" value="cancelled">Return to customer</option>
                   <option v-if="c.status==='endorsed'" value="end-undo">Undo endorsement</option>
@@ -3192,11 +3193,14 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 
 <!-- CHEQUE STATUS MODAL -->
 <div class="mo" v-if="mChqSts" @click.self="mChqSts=false">
-  <div class="md md-sm"><div class="mh"><h3>Update Cheque — {{chqStsData.cheque?.chequeNo}}</h3><button class="xbtn" @click="mChqSts=false">×</button></div>
+  <div class="md md-sm"><div class="mh"><h3>{{chqStsData.status==='depdate'?'Change deposit date':'Update Cheque'}} — {{chqStsData.cheque?.chequeNo}}</h3><button class="xbtn" @click="mChqSts=false">×</button></div>
     <div class="mb"><div class="fg">
       <div class="fl" v-if="chqStsData.status==='deposited'||chqStsData.status==='cleared'"><label>Bank Account</label><select v-model="chqStsData.accountId" class="fc"><option value="">— Select Account —</option><option v-for="a in baccs" :key="a._id" :value="a._id">{{a.name}}</option></select></div>
-      <div class="fl" v-if="chqStsData.status==='deposited'"><label>Deposit Date</label><input v-model="chqStsData.depositedDate" type="date" class="fc"/></div>
-      <div class="fl" v-if="chqStsData.status==='cleared'"><label>Cleared Date</label><input v-model="chqStsData.clearedDate" type="date" class="fc"/></div>
+      <div class="fl" v-if="chqStsData.status==='deposited'||chqStsData.status==='depdate'||(chqStsData.status==='cleared'&&chqStsData.cheque?.direction==='received'&&chqStsData.cheque?.status==='pending')"><label>Date it was deposited</label><input v-model="chqStsData.depositedDate" type="date" class="fc chq-depdate"/></div>
+      <div class="fl" v-if="chqStsData.status==='cleared'"><label>Date it cleared</label><input v-model="chqStsData.clearedDate" type="date" class="fc"/></div>
+      <div class="fl" v-if="['bounced','cancelled','returned'].includes(chqStsData.status)"><label>Date it {{chqStsData.status==='bounced'?'bounced':chqStsData.cheque?.direction==='received'?'came back':'was cancelled'}}</label><input v-model="chqStsData.date" type="date" class="fc"/></div>
+      <div v-if="['bounced','cancelled','returned'].includes(chqStsData.status)" class="al al-w" style="font-size:12px">This posts a reversing entry on that date{{chqStsData.cheque?.direction==='received'?': the customer owes the money again.':'.'}}</div>
+      <div v-if="chqStsData.status==='depdate'" style="font-size:12px;color:var(--tx3)">Moves the deposit to this date in the bank, the Daily Report and the accounts.</div>
     </div></div>
     <div class="mf"><button class="btn btn-o" @click="mChqSts=false">Cancel</button><button class="btn btn-p" @click="saveChqSts" :disabled="saving">Confirm</button></div>
   </div>
