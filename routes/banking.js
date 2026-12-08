@@ -349,11 +349,39 @@ router.get('/accounts/:id/statement', async (req, res) => {
       if (to) { const d = new Date(to); d.setHours(23,59,59); q.date.$lte = d; }
     }
     const entries = await Ledger.find(q).sort({ date: 1, createdAt: 1 }).lean();
+    // One money movement = one line, as on the bank's own statement: a transfer split over a bill and money held
+    // / kept as advance, a customer receipt over several bills, one transfer paying several POs. Its parts open under it.
+    const day = e => new Date(e.date).toISOString().slice(0, 10);
+    const groupKey = e => {
+      const nar = e.narration || '';
+      let k = null;
+      if (e.sourceType === 'invoice' && /^receipt:/.test(nar)) k = 'rc:' + nar.slice(8);
+      else if (e.sourceType === 'receipt') k = /^Overpayment on /.test(e.description || '') ? 'bill:' + e.reference : 'rc:' + e.sourceId;
+      else if (e.sourceType === 'invoice' && !nar) k = 'bill:' + e.reference;
+      else if (e.sourceType === 'held' && nar === 'held') k = 'bill:' + e.reference;
+      else if (e.sourceType === 'purchase' && /^stage:/.test(nar) && e.createdAt)
+        k = 'po:' + String(e.description || '').replace(/^Payment \S+/, '') + ':' + Math.floor(new Date(e.createdAt).getTime() / 3000);
+      return k ? `${(e.debit || 0) > 0 ? 'in' : 'out'}|${day(e)}|${k}` : null;
+    };
+    const part = e => ({ _id: e._id, date: e.date, description: e.description, reference: e.reference, sourceType: e.sourceType, debit: e.debit || 0, credit: e.credit || 0 });
+    const lines = [], byKey = new Map();
+    for (const e of entries) {
+      const k = groupKey(e);
+      if (k && byKey.has(k)) { const g = byKey.get(k); g.parts.push(part(e)); g.debit += e.debit || 0; g.credit += e.credit || 0; continue; }
+      const line = { ...part(e), parts: [part(e)] };
+      if (k) byKey.set(k, line);
+      lines.push(line);
+    }
     let bal = opening;
-    const rows = entries.map(e => {
-      bal += (e.debit || 0) - (e.credit || 0);
-      return { _id: e._id, date: e.date, description: e.description, reference: e.reference, sourceType: e.sourceType,
-               debit: e.debit || 0, credit: e.credit || 0, runningBalance: bal };
+    const rows = lines.map(l => {
+      if (l.parts.length > 1) {
+        const refs = [...new Set(l.parts.map(x => x.reference).filter(Boolean))];
+        l.description = `${l.debit > 0 ? 'Received' : 'Paid'} — ${refs.join(', ') || l.parts[0].description} (${l.parts.length} parts)`;
+        l.reference = refs.join(', '); l.grouped = true;
+      } else delete l.parts;
+      l.debit = Math.round(l.debit * 100) / 100; l.credit = Math.round(l.credit * 100) / 100;
+      bal += l.debit - l.credit;
+      return { ...l, runningBalance: bal };
     });
     res.json({ account: acc, opening, rows, closing: bal, bookBalance: acc.currentBalance });
   } catch (err) { res.status(500).json({ error: err.message }); }

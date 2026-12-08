@@ -3108,14 +3108,21 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div class="tw"><table><thead><tr><th>Date</th><th>Source</th><th>Description</th><th>Ref</th><th style="text-align:right">Debit (in)</th><th style="text-align:right">Credit (out)</th><th style="text-align:right">Balance</th></tr></thead>
         <tbody>
           <tr v-if="stmtInfo.rows" style="background:var(--sur2)"><td colspan="6" style="font-weight:600">Opening balance</td><td style="text-align:right;font-family:var(--fm);font-weight:700" :class="(stmtInfo.opening||0)>=0?'cg':'cr'">{{f(stmtInfo.opening||0)}}</td></tr>
-          <tr v-for="row in stmtRows" :key="row._id">
-            <td class="mn cm">{{fd(row.date)}}</td><td><span class="badge" :class="row.debit>0?'bin':'bout'" style="text-transform:capitalize">{{row.sourceType||'entry'}}</span></td>
-            <td>{{row.description}}</td><td class="mn cm" style="font-size:10px">{{row.reference||'—'}}</td>
+          <template v-for="row in stmtRows" :key="row._id">
+          <tr :class="row.grouped?'stmt-grp':''" :style="row.grouped?'cursor:pointer':''" @click="row.grouped&&(stmtOpen[row._id]=!stmtOpen[row._id])">
+            <td class="mn cm">{{fd(row.date)}}</td><td><span class="badge" :class="row.debit>0?'bin':'bout'" style="text-transform:capitalize">{{row.grouped?'transfer':(row.sourceType||'entry')}}</span></td>
+            <td><span v-if="row.grouped" style="color:var(--tx3);margin-right:4px">{{stmtOpen[row._id]?'▾':'▸'}}</span>{{row.description}}</td><td class="mn cm" style="font-size:10px">{{row.reference||'—'}}</td>
             <td style="text-align:right;font-family:var(--fm);color:var(--grn)">{{row.debit?f(row.debit):''}}</td>
             <td style="text-align:right;font-family:var(--fm);color:var(--red)">{{row.credit?f(row.credit):''}}</td>
             <td style="text-align:right;font-family:var(--fm);font-weight:700" :class="row.runningBalance>=0?'cg':'cr'">{{f(row.runningBalance)}}
-              <button v-if="row.sourceType==='journal'&&perm('canDeleteRecords')" class="btn btn-d btn-sm" style="margin-left:6px;padding:1px 6px" @click="delBankEntry(row)" title="Delete this money in / out entry">×</button></td>
+              <button v-if="!row.grouped&&row.sourceType==='journal'&&perm('canDeleteRecords')" class="btn btn-d btn-sm" style="margin-left:6px;padding:1px 6px" @click.stop="delBankEntry(row)" title="Delete this money in / out entry">×</button></td>
           </tr>
+          <tr v-for="pt in (row.grouped&&stmtOpen[row._id]?row.parts:[])" :key="pt._id" class="stmt-part" style="font-size:12px;color:var(--tx2);background:var(--sur2)">
+            <td></td><td style="font-size:10px;color:var(--tx3);text-transform:capitalize">{{pt.sourceType}}</td>
+            <td style="padding-left:22px">↳ {{pt.description}}</td><td class="mn cm" style="font-size:10px">{{pt.reference||'—'}}</td>
+            <td style="text-align:right;font-family:var(--fm)">{{pt.debit?f(pt.debit):''}}</td><td style="text-align:right;font-family:var(--fm)">{{pt.credit?f(pt.credit):''}}</td><td></td>
+          </tr>
+          </template>
           <tr v-if="!stmtRows.length"><td colspan="7" class="emp">No transactions</td></tr>
         </tbody>
         <tfoot v-if="stmtRows.length"><tr style="background:var(--sur2);font-weight:700">
