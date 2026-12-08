@@ -85,7 +85,9 @@ invoiceSchema.index({ 'items.product': 1, type: 1 }); // commitments-summary agg
 invoiceSchema.pre('save', function(next) {
   this.balance = this.total - this.paid - (this.credited || 0);
   if (this.balance <= 0.001) this.status = 'paid';
-  else if (this.paid > 0) this.status = 'partial';
+  else if (this.paid > 0.001) this.status = 'partial';
+  // nothing paid (again — a payment undone, a cheque bounced): back to pending; a proforma's draft stays
+  else if (this.status === 'paid' || this.status === 'partial') this.status = 'pending';
   next();
 });
 

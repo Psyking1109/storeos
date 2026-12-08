@@ -918,5 +918,16 @@ async function fillInvoiceTypeNames() {
 }
 setTimeout(fillInvoiceTypeNames, 4000).unref();
 
+// Bills left saying "paid" / "partial" though nothing (or not all) is paid any more (a payment undone or a
+// cheque bounced before the status rule covered it): put the status right once the database is up
+async function fixPaidStatuses() {
+  try {
+    if (mongoose.connection.readyState !== 1) return setTimeout(fixPaidStatuses, 5000).unref();
+    await Invoice.updateMany({ type: 'invoice', status: { $in: ['paid', 'partial'] }, balance: { $gt: 0.001 }, paid: { $lte: 0.001 } }, { $set: { status: 'pending' } });
+    await Invoice.updateMany({ type: 'invoice', status: 'paid', balance: { $gt: 0.001 }, paid: { $gt: 0.001 } }, { $set: { status: 'partial' } });
+  } catch (e) { console.log('Invoice statuses not checked:', e.message); }
+}
+setTimeout(fixPaidStatuses, 6000).unref();
+
 module.exports = router;
 module.exports.generateInvoiceNumber = generateInvoiceNumber;   // for tests
