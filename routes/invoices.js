@@ -749,30 +749,41 @@ router.patch('/:id/payment', requirePermission('invoices'), async (req, res) => 
     const inv = await Invoice.findById(req.params.id);
     if (!inv) return res.status(404).json({ error:'Not found' });
     if (inv.type !== 'invoice') return res.status(400).json({ error: 'Payments can only be recorded against invoices' });
-    // Several parts at once (req.body.payments): cash, cheques, transfers to different banks
-    if (Array.isArray(req.body.payments)) {
-      const parts = await checkPayments(req.body.payments, inv.balance, 'left to pay');
-      if (!parts.length) return res.status(400).json({ error: 'Enter the amount' });
-      const total = Math.round(parts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
-      inv.paid += total;
-      await inv.save();
-      if (inv.customer) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: -total } });
-      for (const p of parts) await receivePayment(inv, { ...p, drawer: p.chequeDrawer, date: date || new Date() });
-      return res.json(inv);
+    // One payment, or several parts at once (req.body.payments): cash, cheques, transfers to different banks
+    const many = Array.isArray(req.body.payments);
+    const list = many ? req.body.payments : [{ amount, paymentMode: paymentMode || 'cash', cashAccount, bankAccount, chequeNo,
+      chequeDate: req.body.chequeDate, chequeBank: req.body.chequeBank, chequeBranch: req.body.chequeBranch, chequeDrawer: req.body.chequeDrawer }];
+    let parts = await checkPayments(list, Infinity, '');
+    if (!parts.length) return res.status(400).json({ error: 'Enter the amount' });
+    const total = Math.round(parts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+    const owed = Math.max(0, Math.round((inv.balance || 0) * 100) / 100);
+    // More than the bill owes: the extra is kept in the customer's name or held for another expense of theirs —
+    // the same choice as on a new invoice (utils/heldMoney.js); never dropped
+    let extraParts = [], overpay = null;
+    if (total > owed + 0.004) {
+      overpay = heldMoney.checkOverpay(req.body.overpay, inv.customer);
+      const split = heldMoney.splitOverpay(parts, owed);
+      parts = split.billParts; extraParts = split.extraParts;
     }
-    const pay = Math.min(Number(amount) || 0, inv.balance);
-    if (!(pay > 0)) return res.status(400).json({ error: 'Amount must be greater than 0 and the invoice must have a balance' });
-    const pe = paymentError({ amount: pay, paymentMode, cashAccount, bankAccount, chequeNo });
-    if (pe) return res.status(400).json({ error: pe });
-    inv.paid += pay;
-    if (cashAccount) inv.cashAccount = cashAccount;
-    if (bankAccount) inv.bankAccount = bankAccount;
-    if (chequeNo)    inv.chequeNo    = chequeNo;
-    await inv.save(); // pre-save recomputes balance/status
-    if (inv.customer) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: -pay } });
-    await receivePayment(inv, { ...req.body, amount: pay, drawer: req.body.chequeDrawer, date: date || new Date() });
+    const pay = Math.round(parts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+    if (pay > 0) {
+      inv.paid += pay;
+      if (!many) { if (cashAccount) inv.cashAccount = cashAccount; if (bankAccount) inv.bankAccount = bankAccount; if (chequeNo) inv.chequeNo = chequeNo; }
+      await inv.save(); // pre-save recomputes balance/status
+      if (inv.customer) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: -pay } });
+      for (const p of parts) await receivePayment(inv, { ...p, drawer: p.chequeDrawer, date: date || new Date() });
+    }
+    if (extraParts.length) {
+      const extra = Math.round(extraParts.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+      const when = date ? new Date(date) : new Date();
+      if (overpay.use === 'held') await heldMoney.holdFromInvoice(inv, extraParts, overpay.purpose, when);
+      else await heldMoney.advanceFromInvoice(inv, extraParts, when);
+      const prev = inv.overpayment && inv.overpayment.amount || 0;
+      inv.overpayment = { amount: Math.round((prev + extra) * 100) / 100, use: overpay.use, purpose: overpay.purpose };
+      await inv.save();
+    }
     res.json(inv);
-  } catch(err) { res.status(400).json({ error:err.message }); }
+  } catch(err) { res.status(err.status || 400).json({ error:err.message }); }
 });
 
 // ── A bill's payments, and undoing one taken on the invoice (at billing or with Pay) ──

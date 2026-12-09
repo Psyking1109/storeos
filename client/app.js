@@ -1496,11 +1496,14 @@ async function delHeldPay(h,p){if(!confirm('Undo this pay-out of '+f(p.amount)+'
 // expense of theirs (utils/heldMoney.js). It comes out of the cash / transfer parts, never a cheque.
 const mOverpay=ref(false),overpay=ref({use:'held',purpose:'',amount:0}),overpayErr=ref('');
 const invOverpaid=computed(()=>Math.max(0,Math.round((n(nInv.value.paid)-n(nInv.value.total))*100)/100));
+// One "Paid more than the bill" popup for every place that takes a payment on a bill (New Invoice, Pay on an
+// existing bill): the caller gives the figures and what to do once the choice is made (then)
+function askOverpay(ctx){overpay.value={use:ctx.customer?'advance':'held',purpose:'',...ctx};overpayErr.value='';mOverpay.value=true;}
 function confirmOverpay(){
   const o=overpay.value;overpayErr.value='';
-  if(o.use==='advance'&&!nInv.value.customer){overpayErr.value='Pick the customer first';return;}
+  if(o.use==='advance'&&!o.customer){overpayErr.value='Only for a customer with an account';return;}
   if(o.use==='held'&&!String(o.purpose||'').trim()){overpayErr.value='Enter what it is for (transport, labour…)';return;}
-  mOverpay.value=false;saveInv({use:o.use,purpose:String(o.purpose||'').trim()});
+  mOverpay.value=false;o.then({use:o.use,purpose:String(o.purpose||'').trim()});
 }
 async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}
   if(ov&&ov.type)ov=null;   // called from a click (the event), not from the popup
@@ -1515,7 +1518,7 @@ async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least
     const all=[{paymentMode:nInv.value.paymentMode,amount:extras.length?invFirstPart.value:n(nInv.value.paid)},...extras];
     const splittable=all.filter(x=>x.paymentMode==='cash'||x.paymentMode==='bank').reduce((t,x)=>t+n(x.amount),0);
     if(splittable<invOverpaid.value-0.004){mErr.value='The extra '+f(invOverpaid.value)+' has to come from the cash or transfer part of the payment: a cheque can\'t be split between the bill and something else.';return;}
-    overpay.value={use:nInv.value.customer?'advance':'held',purpose:'',amount:invOverpaid.value};overpayErr.value='';mOverpay.value=true;return;
+    askOverpay({bill:n(nInv.value.total),received:n(nInv.value.paid),amount:invOverpaid.value,customer:nInv.value.customer,customerName:nInv.value.customerName,saveLabel:'Save Invoice',then:ov=>saveInv(ov)});return;
   }
   const body={...nInv.value,items:nInv.value.items.map(it=>{const x={...it};delete x.deliverNowQty;delete x.defaultTaxCodes;
     // the server takes deliveredQty as what is handed over now (left out = all of it, as before)
@@ -1805,7 +1808,21 @@ const payExtra=ref([]);
 const payFirstPart=computed(()=>Math.round((n(payAmt.value)-payExtra.value.reduce((s,x)=>s+n(x.amount),0))*100)/100);
 const payBillNo=ref('');
 function openPay(doc,type){payBillNo.value=doc&&doc.supplierBillNo||'';payExtra.value=[];payDoc.value=doc;payAmt.value=doc.balance;payMode.value='cash';payCashAcc.value='';payBankAcc.value='';payChqNo.value='';payDate.value=today;payChqDate.value='';payChqBank.value='';payChqDrawer.value='';loadCas();loadBaccs();mPay.value=true;}
-async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return;}
+async function savePay(ov){if(!(+payAmt.value>0)){alert('Enter the amount');return;}
+  if(ov&&ov.type)ov=null;   // called from a click (the event), not from the popup
+  // An existing bill paid more than it owes: the same "Paid more than the bill" choice as on a new invoice
+  if(payDoc.value&&payDoc.value.invoiceNo&&!ov){
+    const owed=Math.max(0,Math.round(n(payDoc.value.balance)*100)/100),extra=Math.round((n(payAmt.value)-owed)*100)/100;
+    if(extra>0.004){
+      const all=[{paymentMode:payMode.value,amount:payExtra.value.length?payFirstPart.value:n(payAmt.value)},...payExtra.value];
+      const splittable=all.filter(x=>x.paymentMode==='cash'||x.paymentMode==='bank').reduce((t,x)=>t+n(x.amount),0);
+      if(splittable<extra-0.004){alert('The extra '+f(extra)+' has to come from the cash or transfer part of the payment: a cheque can\'t be split between the bill and something else.');return;}
+      const cu=payDoc.value.customer;
+      askOverpay({billLabel:'Still owed on '+payDoc.value.invoiceNo,bill:owed,received:n(payAmt.value),amount:extra,customer:cu&&(cu._id||cu),customerName:payDoc.value.customerName,
+        saveLabel:'Save payment',then:o=>savePay(o)});
+      return;
+    }
+  }
   if(payDoc.value&&payDoc.value.invoiceNo&&payExtra.value.length){
     if(!(payFirstPart.value>0)){alert('Part 1 must be more than 0: Amount is the total of all parts');return;}
     const pe1=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,'in');if(pe1){alert('Part 1: '+pe1);return;}
@@ -1815,11 +1832,11 @@ async function savePay(){if(!(+payAmt.value>0)){alert('Enter the amount');return
     const payments=[{...part({paymentMode:payMode.value,cashAccount:payCashAcc.value,bankAccount:payBankAcc.value,chequeNo:payChqNo.value,chequeDate:payChqDate.value,chequeBank:payChqBank.value,chequeDrawer:payChqDrawer.value}),amount:payFirstPart.value},
       ...payExtra.value.map(x=>({...part(x),amount:r2x(x.amount)}))];
     saving.value=true;
-    try{await api('PATCH','/invoices/'+payDoc.value._id+'/payment',{payments,date:payDate.value});mPay.value=false;loadInvs();}catch(e){alert(e.message);}
+    try{await api('PATCH','/invoices/'+payDoc.value._id+'/payment',{payments,date:payDate.value,overpay:ov||undefined});mPay.value=false;loadInvs();}catch(e){alert(e.message);}
     saving.value=false;return;
   }const pe=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,payDoc.value?.invoiceNo?'in':'out');if(pe){alert(pe);return;}
   if(!payDoc.value?.invoiceNo&&payMode.value==='cheque'&&!payBankAcc.value){alert('Choose the bank account the cheque is drawn on');return;}
-  if(!payDoc.value?.invoiceNo&&!String(payBillNo.value||'').trim()){alert('Enter the supplier\'s bill number this payment is for');return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value,billNo:payDoc.value.invoiceNo?undefined:String(payBillNo.value||'').trim()});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
+  if(!payDoc.value?.invoiceNo&&!String(payBillNo.value||'').trim()){alert('Enter the supplier\'s bill number this payment is for');return;}saving.value=true;try{const ep=payDoc.value.invoiceNo?'/invoices/'+payDoc.value._id+'/payment':'/purchases/'+payDoc.value._id+'/payment';await api('PATCH',ep,{amount:payAmt.value,paymentMode:payMode.value,cashAccount:payCashAcc.value||undefined,bankAccount:payBankAcc.value||undefined,chequeNo:payChqNo.value||undefined,chequeDate:payChqDate.value||undefined,chequeBank:payChqBank.value||undefined,chequeDrawer:payChqDrawer.value||undefined,date:payDate.value,billNo:payDoc.value.invoiceNo?undefined:String(payBillNo.value||'').trim(),overpay:payDoc.value.invoiceNo&&ov?ov:undefined});mPay.value=false;if(payDoc.value.invoiceNo)loadInvs();else loadPOs();}catch(e){alert(e.message);}saving.value=false;}
 // Bank accounts carry the bank's own figures: current balance (negative = overdrawn), overdraft approved,
 // total holds, unrealized cheques; available = current + overdraft approved − holds − unrealized cheques.
 function openBAcc(a){
@@ -2583,7 +2600,7 @@ mProd,mStk,mCust,mSupp,mSuppH,mCA,mXfer,mExp,mPay,mTxRate,mInvType,mLoc,mUser,mB
 eProd,eStk,eCust,eSupp,eCA,eXfer,eExp,eTxRate,eInvType,eLoc,eUser,eBAcc,eBTx,eChq,chqStsData,PERM_GROUPS,applyRoleDefaults,
 tdate,todayStr,lowStock,pendChq,f,invNet,fd,fdL,bp,bs,chqSC,chqDue,
 openProd,addProdLoc,saveProd,delProd,openStk,saveStkAdj,saveLocStk,
-previewInvNo,onInvTypeChange,openQuickProdDet,lineTotF,setLineTotF,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,stmtOpen,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
+previewInvNo,onInvTypeChange,openQuickProdDet,lineTotF,setLineTotF,togglePoLoose,poLooseHint,poLinkable,poLinkLoading,loadPoLinkable,savePrevPay,linkPoPay,poPayState,poDone,setPoTaxClaim,poNeedsTaxRecalc,recalcPoTaxes,recvBillNo,payBillNo,mSupPay,sp,spTotal,openSupPay,spFill,saveSupPay,invPays,undoInvPay,deliveryNotes,printDeliveryNote,undoXfer,invPeriod,setInvPeriod,stmtOpen,brecs,brecAll,mBrec,brecF,mBrecLink,brl,brecOpen,loadBrecs,openBrec,saveBrec,openBrecLink,brlTotal,brlCust,brlBillChoices,brlSuggest,useBrlSuggest,addBrlInvById,srchBrlInvs,addBrlInv,saveBrecLink,delBrecLink,delBrec,helds,heldAll,mHeldPay,heldPay,loadHelds,openHeldPay,saveHeldPay,delHeldPay,mOverpay,overpay,overpayErr,invOverpaid,confirmOverpay,askOverpay,toggleTaxInvoice,setInvDelivery,addInvPayPart,invFirstPart,invF,invSearchInput,clearInvFilters,invFiltered,invTotals,delivLabel,delivClass,printInvStatement,downloadInvStatement,openRptInvoice,onCustChange,srchProds,addFirstProd,addProdToInv,addTaxToLine,calcInv,openNewInv,saveInv,delInv,
 srchProdsPO,addProdToPO,addTaxToPOLine,calcPO,openNewPO,savePO,
 openCust,saveCust,mPm,pmC,pmTab,pmLoading,pmItems,pmRows,pmRefRows,pmHist,pmF,pmRf,pmHo,savePmPayout,addPmPart,pmFirstPart,pmAllCheque,newPayPart,pmAuto,pmAmtTyped,openPayment,pmSetMode,pmAmountInput,pmAutoOn,pmToggle,pmPayInput,pmPayAll,pmClear,pmApplied,pmTotalOwed,pmChange,pmRefTotal,savePmReceive,pmRefToggle,pmRefInput,savePmRefund,undoPmReceipt,delOpPay,openSupp,saveSupp,viewSuppHist,
 suppBrandIn,suppBrandFilter,addSuppBrand,suppsShown,openCA,saveCA,openXfer,saveXfer,openExp,saveExp,delExp,openPay,savePay,

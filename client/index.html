@@ -2729,7 +2729,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
   <div class="md md-sm"><div class="mh"><h3>Record Payment</h3><button class="xbtn" @click="mPay=false">×</button></div>
     <div class="mb"><div class="fg">
       <div class="fl"><label>Outstanding</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--red)">{{f(payDoc?.balance||0)}}</div></div>
-      <div class="fl"><label>Amount</label><input v-model="payAmt" type="number" step="0.01" class="fc" :max="payDoc?.balance" @blur="payAmt=+payAmt||0"/></div>
+      <div class="fl"><label>Amount</label><input v-model="payAmt" type="number" step="0.01" class="fc" :max="payDoc?.invoiceNo?undefined:payDoc?.balance" @blur="payAmt=+payAmt||0"/>
+        <div v-if="payDoc?.invoiceNo&&n(payAmt)>n(payDoc.balance)+0.004" style="font-size:11px;color:var(--org);margin-top:2px">{{f(n(payAmt)-n(payDoc.balance))}} more than owed — you'll be asked what it is for</div></div>
       <div class="fl"><label>Payment Mode</label>
         <select v-model="payMode" class="fc">
           <option value="cash">Cash</option><option value="bank">Bank Transfer</option><option value="cheque">Cheque</option>
@@ -3611,14 +3612,14 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
     <div class="mh"><h3>Paid more than the bill</h3><button class="xbtn" @click="mOverpay=false">✕</button></div>
     <div class="mb">
       <div class="al al-w" style="margin-bottom:12px;font-size:13px">
-        Bill <strong class="mn">{{f(nInv.total)}}</strong> · received <strong class="mn">{{f(n(nInv.paid))}}</strong> ·
+        {{overpay.billLabel||'Bill'}} <strong class="mn">{{f(overpay.bill)}}</strong> · received <strong class="mn">{{f(overpay.received)}}</strong> ·
         extra <strong class="mn ca">{{f(overpay.amount)}}</strong>.<br>
         <span style="color:var(--tx3)">The invoice shows only its own total. What is the extra for?</span>
       </div>
-      <label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;cursor:pointer" :style="!nInv.customer?'opacity:.55':''">
-        <input type="radio" value="advance" v-model="overpay.use" :disabled="!nInv.customer" style="margin-top:3px"/>
+      <label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;cursor:pointer" :style="!overpay.customer?'opacity:.55':''">
+        <input type="radio" value="advance" v-model="overpay.use" :disabled="!overpay.customer" style="margin-top:3px"/>
         <span><strong>Keep it in the customer's name</strong><br>
-          <span style="font-size:12px;color:var(--tx3)">{{nInv.customer?'Advance credit for '+nInv.customerName+': used on later bills or paid back from Customers → Payment.':'Pick a customer on the bill first (a walk-in customer has no account).'}}</span></span>
+          <span style="font-size:12px;color:var(--tx3)">{{overpay.customer?'Advance credit for '+overpay.customerName+': used on later bills or paid back from Customers → Payment.':'Only for a customer with an account (this bill is for a walk-in customer).'}}</span></span>
       </label>
       <label class="chk" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
         <input type="radio" value="held" v-model="overpay.use" style="margin-top:3px"/>
@@ -3630,7 +3631,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <datalist id="overpayPurposes"><option value="Transport"/><option value="Labour"/><option value="Unloading"/></datalist></div>
       <div class="al al-d" v-if="overpayErr" style="margin-top:8px">{{overpayErr}}</div>
     </div>
-    <div class="mf"><button class="btn btn-o" @click="mOverpay=false">Back</button><button class="btn btn-p" @click="confirmOverpay" :disabled="saving">Save Invoice</button></div>
+    <div class="mf"><button class="btn btn-o" @click="mOverpay=false">Back</button><button class="btn btn-p" @click="confirmOverpay" :disabled="saving">{{overpay.saveLabel||'Save'}}</button></div>
   </div>
 </div>
 
