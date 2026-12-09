@@ -205,8 +205,16 @@ function editCashEntry(row){
 async function saveCashEntry(){
   const e=eCashEntry.value;
   if(!e.amount||e.amount<=0){mErr.value='Amount must be greater than 0';return;}
+  if(e.kind==='ledger'&&!e.description){mErr.value='Description required';return;}
   saving.value=true;mErr.value='';
   try{
+    if(e.kind==='ledger'){
+      await api('PUT','/ledger-accounts/entries/'+e._id,{date:e.date,description:e.description,reference:e.reference||'',
+        debit:e.debit>0?e.amount:0,credit:e.credit>0?e.amount:0});
+      mEditCashEntry.value=false;
+      if(ledgerAccDetail.value.account?._id) await viewLedgerAcc(ledgerAccDetail.value.account._id);
+      saving.value=false;return;
+    }
     const accId=e.accountId?._id||e.accountId;
     await api('PUT','/cash-accounts/'+accId+'/entries/'+e.source+'/'+e.sourceId,{
       amount:e.amount, description:e.description, date:e.date
@@ -226,42 +234,11 @@ async function delCashEntry(row){
   }catch(e){alert(e.message);}
 }
 
-// ── LEDGER ENTRY EDIT / DELETE ──────────────────────────────────────────────
-const mEditLedgerEntry=ref(false);
-const eEditLedgerEntry=ref({});
-
+// ── LEDGER ENTRY EDIT — same window as the cash/bank entry edit ─────────────
 function editLedgerEntry(entry){
-  const d=new Date(entry.date);
-  const dateStr=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  eEditLedgerEntry.value={
-    _id: entry._id,
-    date: dateStr,
-    description: entry.description,
-    reference: entry.reference||'',
-    debit: entry.debit||0,
-    credit: entry.credit||0,
-    amount: entry.debit||entry.credit||0
-  };
-  mErr.value='';
-  mEditLedgerEntry.value=true;
-}
-async function saveLedgerEntry(){
-  const e=eEditLedgerEntry.value;
-  if(!e.amount||e.amount<=0){mErr.value='Amount must be greater than 0';return;}
-  if(!e.description){mErr.value='Description required';return;}
-  saving.value=true;mErr.value='';
-  try{
-    const update={
-      date:e.date,description:e.description,reference:e.reference||'',
-      debit: e.debit>0?e.amount:0,
-      credit: e.credit>0?e.amount:0
-    };
-    await api('PUT','/ledger-accounts/entries/'+e._id,update);
-    mEditLedgerEntry.value=false;
-    // Refresh the account detail view
-    if(ledgerAccDetail.value.account?._id) await viewLedgerAcc(ledgerAccDetail.value.account._id);
-  }catch(err){mErr.value=err.message;}
-  saving.value=false;
+  eCashEntry.value={kind:'ledger',_id:entry._id,date:ymd(new Date(entry.date)),description:entry.description,reference:entry.reference||'',
+    debit:entry.debit||0,credit:entry.credit||0,amount:entry.debit||entry.credit||0};
+  mErr.value='';mEditCashEntry.value=true;
 }
 async function delLedgerEntry(entryId){
   if(!confirm('Delete this journal entry? This cannot be undone.'))return;
@@ -851,22 +828,10 @@ const prodsByCategory=computed(()=>{
   return Object.values(groups).sort((a,b)=>a.name.localeCompare(b.name));
 });
 
-// ── QUICK PRODUCT (create product without closing PO modal) ────────────────
-const mQuickProd=ref(false);
-const quickProdFor=ref('po');
-function openQuickProdDet(){openQuickProd();quickProdFor.value='det';}
-function openQuickProd(){quickProdFor.value='po';eProd.value={name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mQuickProd.value=true;}
-async function saveQuickProd(){
-  saving.value=true;mErr.value='';
-  try{
-    const p=await api('POST','/products',prodPayload());
-    prods.value=[...prods.value,p].sort((a,b)=>a.name.localeCompare(b.name));
-    mQuickProd.value=false;loadBrands();
-    // opened from a purchase's Manage screen: straight onto its items; from New Purchase: top of the search results
-    if(quickProdFor.value==='det')poDetAddItem(p);else poSrchRes.value=[p,...poSrchRes.value];
-  }catch(e){mErr.value=e.message;}
-  saving.value=false;
-}
+// ── NEW PRODUCT FROM A PURCHASE — same window as Products, opened on top of the purchase
+const quickProdFor=ref('');
+function openQuickProdDet(){openProd();quickProdFor.value='det';}
+function openQuickProd(){openProd();quickProdFor.value='po';}
 
 const mStockMovement=ref(false);
 const stockMovementData=ref({product:null,movements:[]});
@@ -1114,7 +1079,7 @@ watch(pg,async p=>{
   if(p==='cosettings'){mErr.value='';coSettingsOk.value='';loadCoSettings();loadLedgerAccs();}
 });
 watch(ledV,()=>loadLed());
-function openProd(p){eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
+function openProd(p){quickProdFor.value='';eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
 function addProdLoc(){const unused=locs.value.filter(l=>!eProd.value.locationStock?.some(ls=>ls.location?.toString()===l._id.toString()));if(!unused.length){alert('All locations added');return;}const l=unused[0];if(!eProd.value.locationStock)eProd.value.locationStock=[];eProd.value.locationStock.push({location:l._id,locationName:l.name,stock:0});}
 // Whole + loose stock as it will be saved (loose always below one whole unit) — mirrors Product.splitLoose
 function looseSplit(stock,loose,conv){
@@ -1142,7 +1107,13 @@ function prodPayload(){
   else if(p._id){if(!reTrack){delete p.stock;delete p.looseStock;}if(locSame)delete p.locationStock;}
   return p;
 }
-async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,prodPayload());else await api('POST','/products',prodPayload());mProd.value=false;loadProds();loadBrands();}catch(e){mErr.value=e.message;}saving.value=false;}
+async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{
+  if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,prodPayload());
+  else{const p=await api('POST','/products',prodPayload());
+    // opened from a purchase: straight onto its items (Manage) or top of the search results (New Purchase)
+    if(quickProdFor.value){prods.value=[...prods.value.filter(x=>x._id!==p._id),p].sort((a,b)=>a.name.localeCompare(b.name));
+      if(quickProdFor.value==='det')poDetAddItem(p);else poSrchRes.value=[p,...poSrchRes.value];}}
+  mProd.value=false;quickProdFor.value='';loadProds();loadBrands();}catch(e){mErr.value=e.message;}saving.value=false;}
 async function delProd(id){if(!confirm('Delete this product?'))return;try{await api('DELETE','/products/'+id);loadProds();}catch(e){alert(e.message);}}
 function openStk(p){const ls=(p.locationStock||[]).map(l=>({...l,orig:l.stock}));eStk.value={product:{...p},adj:0,locationStock:ls,newTotal:p.stock||0};mStk.value=true;}
 async function saveLocStk(){
@@ -2588,7 +2559,7 @@ function openReconForAccount(acc){
 }
 
 onMounted(()=>{if(tok.value){refreshMe().then(()=>{if(perm('dashboard'))loadDash();});loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadBrands();loadCoSettings();}});
-return{tok,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
+return{tok,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,
@@ -2609,14 +2580,14 @@ openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqPa
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
 openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
-loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,mQuickProd,openQuickProd,saveQuickProd,toggleLooseMode,
+loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,openQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,numStd,saveStdNumbering,invTypePreview,invTypeUsesIrd,irdPreviewShown,cycleLabel,
   isDark,toggleTheme,mCoSettings,coSettings,coSettingsOk,saveCoSettings,loadCoSettings,onLogoUpload,openReconForAccount,
   amountInWords,lineStockWarning,
   invoiceLayout,saveInvoiceLayout,layoutDragStart,layoutDragOver,layoutDrop,layoutMoveUp,layoutMoveDown,SECTION_LABELS,
   mPrintInv,printInv,printTpl,printColor,printShowTax,printShowNotes,printTaxRows,showLivePreview,invPreviewStyle,printInvoice,doPrint,
-  tbTo,tbHealth,tbHealthOpen,mTbDrill,tbDrill,loadTbHealth,openLedgerSource,openTbAccount,tbCanOpen,tbDrCr,printTrialBalance,downloadTbCsv,ledgerAccs,mLedgerAcc,eLedgerAcc,mJournalEntry,eJournalEntry,openJournalEntry,saveJournalEntry,mQuickJournal,eQuickJournal,qjAccountGroups,openQuickJournal,onQJTypeChange,onQJDebitChange,onQJCreditChange,saveQuickJournal,mLedgerAccDetail,ledgerAccDetail,mEditLedgerEntry,eEditLedgerEntry,editLedgerEntry,saveLedgerEntry,delLedgerEntry,ledgerAccsByType,loadLedgerAccs,openLedgerAcc,saveLedgerAcc,delLedgerAcc,viewLedgerAcc,trialBalance,loadTrialBalance,expAccFilter,onLedgerAccChange,
+  tbTo,tbHealth,tbHealthOpen,mTbDrill,tbDrill,loadTbHealth,openLedgerSource,openTbAccount,tbCanOpen,tbDrCr,printTrialBalance,downloadTbCsv,ledgerAccs,mLedgerAcc,eLedgerAcc,mJournalEntry,eJournalEntry,openJournalEntry,saveJournalEntry,mQuickJournal,eQuickJournal,qjAccountGroups,openQuickJournal,onQJTypeChange,onQJDebitChange,onQJCreditChange,saveQuickJournal,mLedgerAccDetail,ledgerAccDetail,editLedgerEntry,delLedgerEntry,ledgerAccsByType,loadLedgerAccs,openLedgerAcc,saveLedgerAcc,delLedgerAcc,viewLedgerAcc,trialBalance,loadTrialBalance,expAccFilter,onLedgerAccChange,
   reconAccount,reconLines,reconTab,reconSuggestions,reconBatchSuggestion,reconSuggLoading,reconLoading,reconImporting,reconSummary,reconDifference,csvText,csvPreview,csvMap,mReconImport,mReconMatch,mReconSplit,mReconBankOnly,reconActiveLine,splitParts,splitInvSearch,splitInvResults,bankOnlyKind,bankOnlyLabel,splitTotal,splitBalanced,
   loadReconLines,loadReconSummary,importCsv,openMatch,confirmMatch,acceptSuggestion,acceptBatch,splitLine,srchSplitInv,pickSplitInv,saveSplit,bookBankOnly,saveBookBankOnly,ignoreLine,undoReconcile};
 }});
@@ -2648,6 +2619,37 @@ app.config.errorHandler=(err,inst,info)=>{
     document.body.appendChild(box);
   },0);
 };
+// One "paid from / received into" picker for every journal window (cash, bank, cheque or credit)
+app.component('money-side',{
+  props:{e:Object,cas:Array,baccs:Array,label:String,placeholder:String,creditLabel:String},
+  methods:{f:n=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})},
+  template:`<div class="fr">
+    <div class="fl"><label>{{label}}</label>
+      <select v-model="e.paymentMethod" class="fc">
+        <option value="">{{placeholder}}</option>
+        <option value="cash">Cash</option>
+        <option value="bank">Bank</option>
+        <option value="cheque">Cheque</option>
+        <option value="credit">{{creditLabel}}</option>
+      </select>
+    </div>
+    <div class="fl" v-if="e.paymentMethod==='cash'"><label>Cash Account</label>
+      <select v-model="e.cashAccount" class="fc">
+        <option value="">— Select —</option>
+        <option v-for="c in cas" :key="c._id" :value="c._id">{{c.name}} ({{f(c.currentBalance)}})</option>
+      </select>
+    </div>
+    <div class="fl" v-if="e.paymentMethod==='bank'"><label>Bank Account</label>
+      <select v-model="e.bankAccount" class="fc">
+        <option value="">— Select —</option>
+        <option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option>
+      </select>
+    </div>
+    <div class="fl" v-if="e.paymentMethod==='cheque'"><label>Cheque No.</label>
+      <input v-model="e.chequeNo" class="fc" placeholder="e.g. 001234"/>
+    </div>
+  </div>`
+});
 app.mount('#app');
 });
 

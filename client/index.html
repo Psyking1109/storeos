@@ -2049,10 +2049,11 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 
 <!-- PRODUCT MODAL -->
 <datalist id="brandOpts"><option v-for="b in brandList" :key="b" :value="b"></option></datalist>
-<div class="mo" v-if="mProd" @click.self="mProd=false">
+<div class="mo" v-if="mProd" @click.self="mProd=false" style="z-index:1100">
   <div class="md md-lg"><div class="mh"><h3>{{eProd._id?'Edit Product':'New Product'}}</h3><button class="xbtn" @click="mProd=false">×</button></div>
     <div class="mb">
       <div v-if="mErr" class="al al-d">{{mErr}}</div>
+      <div v-if="quickProdFor" class="al al-i" style="margin-bottom:10px;font-size:12px">The product will be saved and added to the purchase straight away.</div>
       <div class="fg">
         <!-- Name + SKU -->
         <div class="fr"><div class="fl"><label>Product Name *</label><input v-model="eProd.name" class="fc" placeholder="e.g. Pigment Blue"/></div><div class="fl"><label>SKU / Code</label><input v-model="eProd.sku" class="fc" placeholder="e.g. PB-001"/></div></div>
@@ -2139,7 +2140,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         </template>
       </div>
     </div>
-    <div class="mf"><button class="btn btn-o" @click="mProd=false">Cancel</button><button class="btn btn-p" @click="saveProd" :disabled="saving">{{saving?'Saving...':'Save Product'}}</button></div>
+    <div class="mf"><button class="btn btn-o" @click="mProd=false">Cancel</button><button class="btn btn-p" @click="saveProd" :disabled="saving">{{saving?'Saving...':(quickProdFor?'Save and add to purchase':'Save Product')}}</button></div>
   </div>
 </div>
 
@@ -2198,66 +2199,6 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 </div>
 
 <!-- QUICK PRODUCT MODAL (create product without leaving PO form) -->
-<div class="mo" v-if="mQuickProd" @click.self="mQuickProd=false" style="z-index:1100">
-  <div class="md md-lg"><div class="mh"><h3>➕ Create New Product</h3><button class="xbtn" @click="mQuickProd=false">×</button></div>
-    <div class="mb">
-      <div v-if="mErr" class="al al-d">{{mErr}}</div>
-      <div class="al al-i" style="margin-bottom:10px;font-size:12px">Product will be saved and automatically available in the purchase form.</div>
-      <div class="fg">
-        <div class="fr"><div class="fl"><label>Product Name *</label><input v-model="eProd.name" class="fc" placeholder="e.g. Pigment Blue 25kg"/></div><div class="fl"><label>SKU / Code</label><input v-model="eProd.sku" class="fc" placeholder="e.g. PB-001"/></div></div>
-        <div class="fr" style="grid-template-columns:1fr auto 1fr 1fr 1fr">
-          <div class="fl"><label>Category</label>
-            <select v-model="eProd.category" class="fc">
-              <option value="">— Select —</option>
-              <option v-for="c in savedCats" :key="c._id" :value="c.name">{{c.name}}</option>
-            </select>
-          </div>
-          <div class="fl" style="padding-top:20px"><button class="btn btn-b btn-sm" @click="mCat=true;eCat={}">+ Cat</button></div>
-          <div class="fl"><label>Brand <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.brand" class="fc" list="brandOpts" placeholder="Pick or type"/></div>
-          <div class="fl"><label>Base Unit</label><input v-model="eProd.unit" class="fc" placeholder="bag, pcs, box"/></div>
-          <div class="fl" v-if="eProd.trackStock"><label>Min Stock Alert</label><input v-model="eProd.minStock" type="number" class="fc" placeholder="0" @blur="eProd.minStock=+eProd.minStock||0"/></div>
-        </div>
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--txt)">
-          <input type="checkbox" v-model="eProd.trackStock" style="width:14px;height:14px"/> Track stock for this item
-        </label>
-        <div v-if="!eProd.trackStock" style="font-size:12px;color:var(--tx3);margin-top:-4px">Stock isn't counted for this item (good for services, labour, delivery)</div>
-        <div class="fr">
-          <div class="fl"><label>Cost Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.costPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.costPrice=+eProd.costPrice||0"/></div>
-          <div class="fl"><label>Selling Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.sellingPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.sellingPrice=+eProd.sellingPrice||0"/></div>
-        </div>
-        <template v-if="eProd.trackStock">
-        <div style="display:flex;align-items:center;gap:10px;margin:6px 0">
-          <label style="font-size:13px;font-weight:600;color:var(--txt)">Loose Selling</label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--tx2)">
-            <input type="checkbox" v-model="eProd.allowLoose" style="width:14px;height:14px"/>
-            Enable loose selling
-          </label>
-        </div>
-        <div v-if="eProd.allowLoose" style="background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);padding:12px">
-          <div class="fr" style="grid-template-columns:1fr 1fr 1fr">
-            <div class="fl"><label>Loose Unit (e.g. kg)</label><input v-model="eProd.looseUnit" class="fc" placeholder="kg"/></div>
-            <div class="fl"><label>Units per base (e.g. 25)</label><input v-model="eProd.looseConversion" type="number" step="0.001" class="fc" placeholder="25" @blur="eProd.looseConversion=+eProd.looseConversion||0"/></div>
-            <div class="fl"><label>Loose Price per unit</label><input v-model="eProd.looseSellingPrice" type="number" step="0.01" class="fc" :placeholder="eProd.looseConversion?(eProd.sellingPrice/eProd.looseConversion).toFixed(2):'auto'" @blur="eProd.looseSellingPrice=+eProd.looseSellingPrice||0"/></div>
-          </div>
-        </div>
-        </template>
-        <div class="fl"><label>Default Taxes</label>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;align-items:center">
-            <span v-for="tc in (eProd.defaultTaxCodes||[])" :key="tc" class="txbadge">{{tc}}<span class="rm" @click="eProd.defaultTaxCodes=eProd.defaultTaxCodes.filter(x=>x!==tc)">×</span></span>
-            <select @change="e=>{if(e.target.value&&!eProd.defaultTaxCodes.includes(e.target.value))eProd.defaultTaxCodes.push(e.target.value);e.target.value=''}" class="fc" style="width:130px;padding:3px 7px;font-size:12px">
-              <option value="">+ Add Tax</option>
-              <option v-for="t in txRates" :key="t.code" :value="t.code">{{t.code}} {{t.rate}}%</option>
-            </select>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="mf"><button class="btn btn-o" @click="mQuickProd=false">Cancel</button><button class="btn btn-p" @click="saveQuickProd" :disabled="saving">{{saving?'Saving...':'Save & Add to Purchase'}}</button></div>
-  </div>
-</div>
-
-
-<!-- CATEGORY MODAL -->
 <div class="mo" v-if="mCat" @click.self="mCat=false" style="z-index:1150">
   <div class="md" style="max-width:400px"><div class="mh"><h3>{{eCat._id?'Edit Category':'New Category'}}</h3><button class="xbtn" @click="mCat=false">×</button></div>
     <div class="mb">
@@ -4845,32 +4786,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <div class="fl"><label>Reference <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eJournalEntry.reference" class="fc" placeholder="Bill no, receipt no etc."/></div>
         <div class="dvd"></div>
         <!-- Payment method — links to cash/bank accounts -->
-        <div class="fr">
-          <div class="fl"><label>Paid from / Received into</label>
-            <select v-model="eJournalEntry.paymentMethod" class="fc">
-              <option value="">— Select method —</option>
-              <option value="cash">Cash</option>
-              <option value="bank">Bank</option>
-              <option value="cheque">Cheque</option>
-              <option value="credit">Credit / Not paid yet</option>
-            </select>
-          </div>
-          <div class="fl" v-if="eJournalEntry.paymentMethod==='cash'"><label>Cash Account</label>
-            <select v-model="eJournalEntry.cashAccount" class="fc">
-              <option value="">— Select —</option>
-              <option v-for="c in cas" :key="c._id" :value="c._id">{{c.name}} ({{f(c.currentBalance)}})</option>
-            </select>
-          </div>
-          <div class="fl" v-if="eJournalEntry.paymentMethod==='bank'"><label>Bank Account</label>
-            <select v-model="eJournalEntry.bankAccount" class="fc">
-              <option value="">— Select —</option>
-              <option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option>
-            </select>
-          </div>
-          <div class="fl" v-if="eJournalEntry.paymentMethod==='cheque'"><label>Cheque No.</label>
-            <input v-model="eJournalEntry.chequeNo" class="fc" placeholder="e.g. 001234"/>
-          </div>
-        </div>
+        <money-side :e="eJournalEntry" :cas="cas" :baccs="baccs" label="Paid from / Received into" placeholder="— Select method —" credit-label="Credit / Not paid yet"></money-side>
         <!-- Summary preview -->
         <div v-if="eJournalEntry.amount>0&&eJournalEntry.description" style="background:var(--sur2);border:1px solid var(--brd2);border-radius:var(--r);padding:8px 12px;font-size:12px">
           <div style="color:var(--txt);margin-bottom:2px">{{eJournalEntry.description}}</div>
@@ -4926,32 +4842,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <div class="fl"><label>What was bought / paid for *</label>
             <input v-model="eQuickJournal.description" class="fc" placeholder="e.g. Books and stationery for office"/>
           </div>
-          <div class="fr">
-            <div class="fl"><label>Paid from *</label>
-              <select v-model="eQuickJournal.paymentMethod" class="fc">
-                <option value="">— How was it paid? —</option>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-                <option value="cheque">Cheque</option>
-                <option value="credit">Credit / Not paid yet</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='cash'"><label>Cash Account</label>
-              <select v-model="eQuickJournal.cashAccount" class="fc">
-                <option value="">— Select —</option>
-                <option v-for="c in cas" :key="c._id" :value="c._id">{{c.name}} ({{f(c.currentBalance)}})</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='bank'"><label>Bank Account</label>
-              <select v-model="eQuickJournal.bankAccount" class="fc">
-                <option value="">— Select —</option>
-                <option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='cheque'"><label>Cheque No.</label>
-              <input v-model="eQuickJournal.chequeNo" class="fc" placeholder="e.g. 001234"/>
-            </div>
-          </div>
+          <money-side :e="eQuickJournal" :cas="cas" :baccs="baccs" label="Paid from *" placeholder="— How was it paid? —" credit-label="Credit / Not paid yet"></money-side>
           <div class="fl"><label>Reference / Bill No. <span style="font-size:10px;color:var(--tx3)">(optional)</span></label>
             <input v-model="eQuickJournal.reference" class="fc" placeholder="Receipt or bill number"/>
           </div>
@@ -4968,32 +4859,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <div class="fl"><label>Description *</label>
             <input v-model="eQuickJournal.description" class="fc" placeholder="e.g. Rental income for May"/>
           </div>
-          <div class="fr">
-            <div class="fl"><label>Received into *</label>
-              <select v-model="eQuickJournal.paymentMethod" class="fc">
-                <option value="">— Where received? —</option>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-                <option value="cheque">Cheque</option>
-                <option value="credit">Credit / Not received yet</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='cash'"><label>Cash Account</label>
-              <select v-model="eQuickJournal.cashAccount" class="fc">
-                <option value="">— Select —</option>
-                <option v-for="c in cas" :key="c._id" :value="c._id">{{c.name}} ({{f(c.currentBalance)}})</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='bank'"><label>Bank Account</label>
-              <select v-model="eQuickJournal.bankAccount" class="fc">
-                <option value="">— Select —</option>
-                <option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='cheque'"><label>Cheque No.</label>
-              <input v-model="eQuickJournal.chequeNo" class="fc" placeholder="e.g. 001234"/>
-            </div>
-          </div>
+          <money-side :e="eQuickJournal" :cas="cas" :baccs="baccs" label="Received into *" placeholder="— Where received? —" credit-label="Credit / Not received yet"></money-side>
           <div class="fl"><label>Reference <span style="font-size:10px;color:var(--tx3)">(optional)</span></label>
             <input v-model="eQuickJournal.reference" class="fc" placeholder="Receipt or reference number"/>
           </div>
@@ -5020,29 +4886,6 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             </select>
           </div>
           <div class="fl"><label>Description *</label><input v-model="eQuickJournal.description" class="fc" placeholder="What is this entry for?"/></div>
-          <div class="fr">
-            <div class="fl"><label>Payment Method</label>
-              <select v-model="eQuickJournal.paymentMethod" class="fc">
-                <option value="">— Optional —</option>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-                <option value="cheque">Cheque</option>
-                <option value="credit">Credit</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='cash'"><label>Cash Account</label>
-              <select v-model="eQuickJournal.cashAccount" class="fc">
-                <option value="">— Select —</option>
-                <option v-for="c in cas" :key="c._id" :value="c._id">{{c.name}} ({{f(c.currentBalance)}})</option>
-              </select>
-            </div>
-            <div class="fl" v-if="eQuickJournal.paymentMethod==='bank'"><label>Bank Account</label>
-              <select v-model="eQuickJournal.bankAccount" class="fc">
-                <option value="">— Select —</option>
-                <option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option>
-              </select>
-            </div>
-          </div>
           <div class="fl"><label>Reference <span style="font-size:10px;color:var(--tx3)">(optional)</span></label>
             <input v-model="eQuickJournal.reference" class="fc" placeholder="Bill or reference number"/></div>
         </template>
@@ -5068,31 +4911,6 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 
 
 <!-- EDIT LEDGER ENTRY MODAL -->
-<div class="mo" v-if="mEditLedgerEntry" @click.self="mEditLedgerEntry=false">
-  <div class="md" style="max-width:420px">
-    <div class="mh"><h3>✏️ Edit Journal Entry</h3><button class="xbtn" @click="mEditLedgerEntry=false">×</button></div>
-    <div class="mb">
-      <div v-if="mErr" class="al al-d">{{mErr}}</div>
-      <div class="al al-i" style="font-size:12px;margin-bottom:10px">Only manual journal entries can be edited. Changes reflect immediately across all reports.</div>
-      <div class="fg">
-        <div class="fr">
-          <div class="fl"><label>Date</label><input v-model="eEditLedgerEntry.date" type="date" class="fc"/></div>
-          <div class="fl"><label>{{eEditLedgerEntry.debit>0?'Debit Amount':'Credit Amount'}}</label>
-            <input v-model="eEditLedgerEntry.amount" type="number" step="0.01" class="fc" @blur="eEditLedgerEntry.amount=+eEditLedgerEntry.amount||0"/>
-          </div>
-        </div>
-        <div class="fl"><label>Description</label><input v-model="eEditLedgerEntry.description" class="fc"/></div>
-        <div class="fl"><label>Reference</label><input v-model="eEditLedgerEntry.reference" class="fc" placeholder="Optional"/></div>
-      </div>
-    </div>
-    <div class="mf">
-      <button class="btn btn-o" @click="mEditLedgerEntry=false">Cancel</button>
-      <button class="btn btn-p" @click="saveLedgerEntry" :disabled="saving">{{saving?'Saving...':'Save Changes'}}</button>
-    </div>
-  </div>
-</div>
-
-
 <!-- EDIT CASH ENTRY MODAL -->
 <div class="mo" v-if="mEditCashEntry" @click.self="mEditCashEntry=false">
   <div class="md" style="max-width:440px">
@@ -5108,9 +4926,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div class="fg">
         <div class="fr">
           <div class="fl"><label>Date</label><input v-model="eCashEntry.date" type="date" class="fc"/></div>
-          <div class="fl"><label>Amount</label><input v-model="eCashEntry.amount" type="number" step="0.01" class="fc" @blur="eCashEntry.amount=+eCashEntry.amount||0"/></div>
+          <div class="fl"><label>{{eCashEntry.kind==='ledger'?(eCashEntry.debit>0?'Debit Amount':'Credit Amount'):'Amount'}}</label><input v-model="eCashEntry.amount" type="number" step="0.01" class="fc" @blur="eCashEntry.amount=+eCashEntry.amount||0"/></div>
         </div>
         <div class="fl"><label>Description</label><input v-model="eCashEntry.description" class="fc"/></div>
+        <div v-if="eCashEntry.kind==='ledger'" class="fl"><label>Reference</label><input v-model="eCashEntry.reference" class="fc" placeholder="Optional"/></div>
         <div v-if="eCashEntry.source==='expense'" class="al al-i" style="font-size:11px">
           This expense entry will be updated in Expenses and the ledger account.
         </div>
