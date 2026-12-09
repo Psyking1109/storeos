@@ -1789,8 +1789,8 @@ async function savePay(ov){if(!(+payAmt.value>0)){alert('Enter the amount');retu
       const splittable=all.filter(x=>x.paymentMode==='cash'||x.paymentMode==='bank').reduce((t,x)=>t+n(x.amount),0);
       if(splittable<extra-0.004){alert('The extra '+f(extra)+' has to come from the cash or transfer part of the payment: a cheque can\'t be split between the bill and something else.');return;}
       const cu=payDoc.value.customer;
-      askOverpay({billLabel:'Still owed on '+payDoc.value.invoiceNo,bill:owed,received:n(payAmt.value),amount:extra,customer:cu&&(cu._id||cu),customerName:payDoc.value.customerName,
-        saveLabel:'Save payment',then:o=>savePay(o)});
+      askOverpay({billLabel:(+payDoc.value.paid>0.001?'Bill balance':'Bill'),bill:owed,received:n(payAmt.value),amount:extra,customer:cu&&(cu._id||cu),customerName:payDoc.value.customerName,
+        saveLabel:'Save Payment',then:o=>savePay(o)});
       return;
     }
   }
