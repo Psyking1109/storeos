@@ -1368,6 +1368,12 @@ async function openEditInv(inv){
     looseMode:!!it.looseMode,location:it.location||undefined,locationName:it.locationName||'',trackStock:it.trackStock!==false,deliveredQty:it.deliveredQty||0,
     taxLines:(it.taxLines||[]).map(tl=>({taxCode:tl.taxCode,taxName:tl.taxName,rate:tl.rate,reducedBy:tl.reducedBy||[],businessTax:!!tl.businessTax,amount:tl.amount||0})),
     taxAmount:it.taxAmount||0,lineSubtotal:it.lineSubtotal||0,lineTotal:it.lineTotal||0}));
+  // each product's default taxes, as on a new bill: the TAX INVOICE / Standard button adds / takes them off
+  const pids=[...new Set(items.map(it=>it.product).filter(Boolean).map(String))];
+  const prodOf={};await Promise.all(pids.map(async id=>{try{prodOf[id]=await api('GET','/products/'+id);}catch(e){}}));
+  for(const it of items){const p=it.product&&prodOf[String(it.product)];if(!p)continue;
+    it.defaultTaxCodes=[...(p.defaultTaxCodes||[])];
+    if(x.taxInvoice)for(const tl of it.taxLines)if(it.defaultTaxCodes.includes(tl.taxCode))tl.auto=true;}
   const t=invTypes.value.find(t=>t._id===(x.invoiceType&&x.invoiceType._id||x.invoiceType));
   const cfg=t&&t.taxConfig?t.taxConfig:[];const toggled={};
   for(const tc of cfg)if(tc.mode==='toggle')toggled[tc.taxCode]=items.some(it=>it.taxLines.some(tl=>tl.taxCode===tc.taxCode));
