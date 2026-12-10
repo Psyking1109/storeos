@@ -11,6 +11,7 @@ const Cheque = require('../models/Cheque');
 const Settings = require('../models/Settings');
 const LedgerAccount = require('../models/LedgerAccount');
 const { loadTaxMap, purchaseTaxRow, ROW_TYPE } = require('../utils/taxAccounts');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // Every supplier payment is a payment stage: Dr Accounts Payable, Cr the actual cash/bank account
 // (or Cheques Payable for a cheque we write, which hits the bank when it clears).
@@ -558,7 +559,7 @@ async function unlinkStage(po, stage) {
 }
 
 // DELETE a payment stage
-router.delete('/:id/payment-stage/:stageId', async (req, res) => {
+router.delete('/:id/payment-stage/:stageId', sw('undoPayments'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const po = await Purchase.findById(req.params.id);
@@ -656,7 +657,7 @@ router.post('/:id/receipts', async (req, res) => {
 });
 
 // DELETE undo a receipt
-router.delete('/:id/receipts/:receiptId', async (req, res) => {
+router.delete('/:id/receipts/:receiptId', sw('undoPayments'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const po = await Purchase.findById(req.params.id);

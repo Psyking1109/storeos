@@ -75,7 +75,9 @@ const invoiceSchema = new mongoose.Schema({
   cashAccount:  { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
   cashAccountName:{ type: String, default: '' },
   bankAccount:  { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
-  chequeNo:     { type: String, default: '' }
+  chequeNo:     { type: String, default: '' },
+  // Changes made after the bill was saved (PUT /invoices/:id): who, when, what
+  edits:        [{ at: { type: Date, default: Date.now }, by: { type: String, default: '' }, oldTotal: Number, newTotal: Number, changes: [String] }]
 }, { timestamps: true });
 
 invoiceSchema.index({ type: 1, date: -1 });          // Invoices/Proformas list filter + sort

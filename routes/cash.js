@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const CashEntry   = require('../models/CashEntry');
 const CashAccount = require('../models/CashAccount');
 const { requireAuth } = require('../middleware/auth');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 router.get('/', requireAuth, async (req, res) => {
   try {
@@ -38,12 +39,12 @@ router.post('/', requireAuth, async (req, res) => {
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-router.put('/:id', requireAuth, async (req, res) => {
+router.put('/:id', requireAuth, sw('canEditPastEntries'), async (req, res) => {
   try { res.json(await CashEntry.findByIdAndUpdate(req.params.id, req.body, { new: true })); }
   catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-router.delete('/:id', requireAuth, async (req, res) => {
+router.delete('/:id', requireAuth, sw('canDeleteRecords'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const entry = await CashEntry.findById(req.params.id);

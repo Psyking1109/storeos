@@ -7,6 +7,7 @@ const Ledger      = require('../models/Ledger');
 const Cheque      = require('../models/Cheque');
 const { requireAuth, requireRole, hasPermission, noAccess } = require('../middleware/auth');
 const { deleteJournal, LEGACY_MONEY } = require('../utils/journal');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // Expenses paid with "− Out" on a till / bank (or a journal, or a bank transaction against an expense account):
 // they are journal entries, not Expense records. Listed with the expenses so the page shows every expense.
@@ -144,7 +145,7 @@ router.delete('/entry/:ledgerId', requireAuth, async (req, res) => {
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
-router.delete('/:id', requireAuth, requireRole('admin','manager'), async (req, res) => {
+router.delete('/:id', requireAuth, sw('canDeleteRecords'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const exp = await Expense.findById(req.params.id);

@@ -43,7 +43,11 @@ const userSchema = new mongoose.Schema({
     companySettings:    { type: Boolean },
     canDeleteRecords:   { type: Boolean },
     canEditPastEntries: { type: Boolean },
-    editOpeningBalances:{ type: Boolean }   // change the opening balance of a cash / bank account or customer
+    editOpeningBalances:{ type: Boolean },  // change the opening balance of a cash / bank account or customer
+    editInvoices:       { type: Boolean },  // change a saved bill's items, prices, taxes
+    deleteInvoices:     { type: Boolean },  // delete a bill
+    undoPayments:       { type: Boolean },  // undo payments, receipts, transfers, bank matches
+    deleteMasterData:   { type: Boolean }   // delete customers, suppliers, products, categories, locations, accounts
   }
 }, { timestamps: true });
 

@@ -22,7 +22,7 @@ router.post('/:id/payouts', async (req, res) => {
 
 router.delete('/:id/payouts/:payoutId', async (req, res) => {
   try {
-    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!hasPermission(req, 'undoPayments')) return res.status(403).json({ error: noAccess('undoPayments') });
     res.json(await deletePayout(req.params.id, req.params.payoutId));
   } catch (e) { send(res, e); }
 });

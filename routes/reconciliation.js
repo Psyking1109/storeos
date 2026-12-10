@@ -10,6 +10,7 @@ const Cheque            = require('../models/Cheque');
 const BankTx            = require('../models/BankTx');
 const Ledger            = require('../models/Ledger');
 const LedgerAccount     = require('../models/LedgerAccount');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // ── CSV PARSER (quote-aware, no external deps) ─────────────────────────────
 
@@ -533,7 +534,7 @@ router.post('/:lineId/ignore', async (req, res) => {
 
 // ── UNDO ───────────────────────────────────────────────────────────────────
 
-router.post('/:lineId/undo', async (req, res) => {
+router.post('/:lineId/undo', sw('undoPayments'), async (req, res) => {
   try {
     const line = await BankStatementLine.findById(req.params.lineId);
     if (!line) return res.status(404).json({ error: 'Not found' });

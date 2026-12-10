@@ -5,6 +5,7 @@ const mongoose      = require('mongoose');
 const { requirePermission } = require('../middleware/auth');
 const coa = requirePermission('chartOfAccounts');
 const { deleteJournal, updateJournal } = require('../utils/journal');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // Seed default system accounts — called after mongoose connects
 async function seedLedgerAccounts() {
@@ -150,7 +151,7 @@ router.put('/:id', coa, async (req, res) => {
   } catch(e) { res.status(400).json({ error: e.message }); }
 });
 
-router.delete('/:id', coa, async (req, res) => {
+router.delete('/:id', coa, sw('deleteMasterData'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
     const acc = await LedgerAccount.findById(req.params.id);
@@ -162,7 +163,7 @@ router.delete('/:id', coa, async (req, res) => {
 });
 
 // DELETE a ledger entry
-router.delete('/entries/:entryId', coa, async (req, res) => {
+router.delete('/entries/:entryId', coa, sw('canDeleteRecords'), async (req, res) => {
   try {
     const mongoose = require('mongoose');
     if (!mongoose.isValidObjectId(req.params.entryId))
@@ -178,7 +179,7 @@ router.delete('/entries/:entryId', coa, async (req, res) => {
 });
 
 // PUT update a ledger entry (manual only)
-router.put('/entries/:entryId', coa, async (req, res) => {
+router.put('/entries/:entryId', coa, sw('canEditPastEntries'), async (req, res) => {
   try {
     const mongoose = require('mongoose');
     if (!mongoose.isValidObjectId(req.params.entryId))

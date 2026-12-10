@@ -11,6 +11,7 @@ const BankAccount = require('../models/BankAccount');
 const CashEntry = require('../models/CashEntry');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const { ROW_TYPE } = require('../utils/taxAccounts');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // Tax account rules: account always required; costAccount required for claimable and business
 // taxes, otherwise it is the same as account (a duty whose account is itself an expense account).
@@ -401,7 +402,7 @@ router.post('/settle', requireAuth, requirePermission('taxAccounts'), async (req
 });
 
 // DELETE undo a tax payment / refund: money back, cash entry and ledger rows removed
-router.delete('/settle/:id', requireAuth, requirePermission('taxAccounts'), async (req, res) => {
+router.delete('/settle/:id', requireAuth, requirePermission('taxAccounts'), sw('undoPayments'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const st = await TaxSettlement.findById(req.params.id);

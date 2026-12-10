@@ -7,6 +7,7 @@ const { customerStatement } = require('../utils/statement');
 const escapeRegex = require('../utils/escapeRegex');
 const receipts = require('../utils/customerReceipts');
 const { setOpening, addPayment, deletePayment, withOpening, parseOpening, parseDate, checkOpening } = require('../utils/customerOpening');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // The opening balance has its own route logic: never let a plain field update touch it
 const OPENING_FIELDS = ['balance', 'openingBalance', 'openingBalanceDate', 'openingPayments', '_id', 'createdAt', 'updatedAt'];
@@ -84,7 +85,7 @@ router.post('/:id/opening-payments', async (req, res) => {
 });
 router.delete('/:id/opening-payments/:paymentId', async (req, res) => {
   try {
-    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!hasPermission(req, 'undoPayments')) return res.status(403).json({ error: noAccess('undoPayments') });
     res.json(withOpening(await deletePayment(req.params.id, req.params.paymentId)));
   }
   catch (err) { send(res, err, 500); }
@@ -115,14 +116,14 @@ router.post('/:id/receipts', async (req, res) => {
 });
 router.delete('/:id/receipts/:receiptId', async (req, res) => {
   try {
-    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!hasPermission(req, 'undoPayments')) return res.status(403).json({ error: noAccess('undoPayments') });
     await receipts.deleteReceipt(req.params.id, req.params.receiptId);
     res.json({ message: 'Undone' });
   }
   catch (err) { send(res, err, 500); }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', sw('deleteMasterData'), async (req, res) => {
   try {
     await Customer.findByIdAndUpdate(req.params.id, { active: false });
     res.json({ message: 'Customer deactivated' });

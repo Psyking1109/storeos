@@ -16,7 +16,7 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => { try { res.status(201).json(await record(req.body || {})); } catch (e) { send(res, e); } });
 router.post('/:id/links', async (req, res) => { try { res.status(201).json(await link(req.params.id, req.body || {})); } catch (e) { send(res, e); } });
 router.delete('/:id/links/:linkId', async (req, res) => {
-  try { if (canDelete(req, res)) res.json(await unlink(req.params.id, req.params.linkId)); } catch (e) { send(res, e); }
+  try { if (!hasPermission(req, 'undoPayments')) return res.status(403).json({ error: noAccess('undoPayments') }); res.json(await unlink(req.params.id, req.params.linkId)); } catch (e) { send(res, e); }
 });
 router.delete('/:id', async (req, res) => {
   try { if (canDelete(req, res)) { await remove(req.params.id); res.json({ message: 'Deleted' }); } } catch (e) { send(res, e); }

@@ -240,6 +240,50 @@ async function restoreStock(item, qty) {
   }
 }
 
+// Take qty of an invoice line out of stock (what was handed over). Mirror of restoreStock.
+async function deductStock(item, deliverNowQty) {
+  if (!item.product || item.trackStock === false || !(deliverNowQty > 0)) return;
+  // only a loose sale needs the product's current stock; a full-unit sale is one update
+  const prod = item.looseMode ? await Product.findById(item.product) : null;
+  if (item.looseMode && !prod) return;
+
+  if (item.looseMode && prod.allowLoose && prod.looseConversion > 0) {
+    // LOOSE SALE: qty is in loose units (e.g. kg)
+    // Step 1: subtract from existing loose stock first
+    let looseNeeded = deliverNowQty;
+    let currentLoose = prod.looseStock || 0;
+    let currentBags  = prod.stock || 0;
+
+    if (currentLoose >= looseNeeded) {
+      // Enough loose stock — just deduct from loose
+      await Product.findByIdAndUpdate(item.product, {
+        $set: { looseStock: currentLoose - looseNeeded }
+      });
+    } else {
+      // Not enough loose — open bags to cover the remainder
+      const stillNeeded = looseNeeded - currentLoose;
+      const bagsToOpen  = Math.ceil(stillNeeded / prod.looseConversion);
+      const looseAdded  = bagsToOpen * prod.looseConversion;
+      const newLoose    = looseAdded - stillNeeded; // leftover in the opened bag
+
+      // Use $set only — no conflict between $inc and $set on same field
+      await Product.findByIdAndUpdate(item.product, {
+        $set: { stock: currentBags - bagsToOpen, looseStock: newLoose }
+      });
+    }
+  } else {
+    // FULL UNIT SALE: qty is in base units (bags, boxes etc.)
+    if (item.location) {
+      await Product.findByIdAndUpdate(item.product,
+        { $inc: { stock: -deliverNowQty, [`locationStock.$[el].stock`]: -deliverNowQty } },
+        { arrayFilters: [{ 'el.location': item.location }] }
+      );
+    } else {
+      await Product.findByIdAndUpdate(item.product, { $inc: { stock: -deliverNowQty } });
+    }
+  }
+}
+
 // GET all invoices (optionally filtered by document type: proforma/invoice)
 router.get('/', listPermission, async (req, res) => {
   try {
@@ -425,50 +469,7 @@ router.post('/', createPermission, async (req, res) => {
     // Deduct stock — handles loose selling properly. Only the DELIVERED
     // quantity moves stock; any pending (undelivered) portion is settled
     // later via POST /:id/deliver.
-    for (const item of data.items||[]) {
-      if (!item.product || item.trackStock === false) continue;
-      const deliverNowQty = item.deliveredQty || 0;
-      if (deliverNowQty <= 0) continue; // nothing physically left the store yet
-      // only a loose sale needs the product's current stock; a full-unit sale is one update
-      const prod = item.looseMode ? await Product.findById(item.product) : null;
-      if (item.looseMode && !prod) continue;
-
-      if (item.looseMode && prod.allowLoose && prod.looseConversion > 0) {
-        // LOOSE SALE: qty is in loose units (e.g. kg)
-        // Step 1: subtract from existing loose stock first
-        let looseNeeded = deliverNowQty;
-        let currentLoose = prod.looseStock || 0;
-        let currentBags  = prod.stock || 0;
-
-        if (currentLoose >= looseNeeded) {
-          // Enough loose stock — just deduct from loose
-          await Product.findByIdAndUpdate(item.product, {
-            $set: { looseStock: currentLoose - looseNeeded }
-          });
-        } else {
-          // Not enough loose — open bags to cover the remainder
-          const stillNeeded = looseNeeded - currentLoose;
-          const bagsToOpen  = Math.ceil(stillNeeded / prod.looseConversion);
-          const looseAdded  = bagsToOpen * prod.looseConversion;
-          const newLoose    = looseAdded - stillNeeded; // leftover in the opened bag
-
-          // Use $set only — no conflict between $inc and $set on same field
-          await Product.findByIdAndUpdate(item.product, {
-            $set: { stock: currentBags - bagsToOpen, looseStock: newLoose }
-          });
-        }
-      } else {
-        // FULL UNIT SALE: qty is in base units (bags, boxes etc.)
-        if (item.location) {
-          await Product.findByIdAndUpdate(item.product,
-            { $inc: { stock: -deliverNowQty, [`locationStock.$[el].stock`]: -deliverNowQty } },
-            { arrayFilters: [{ 'el.location': item.location }] }
-          );
-        } else {
-          await Product.findByIdAndUpdate(item.product, { $inc: { stock: -deliverNowQty } });
-        }
-      }
-    }
+    for (const item of data.items||[]) await deductStock(item, item.deliveredQty || 0);  // only what left the store now
 
     // Update customer balance
     if (data.customer && data.balance > 0) {
@@ -850,7 +851,7 @@ router.get('/:id/payments', requirePermission('invoices'), async (req, res) => {
 // removed), the bill and the customer owe it again, and its two ledger rows go
 router.delete('/:id/payments/:rowId', requirePermission('invoices'), async (req, res) => {
   try {
-    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!hasPermission(req, 'undoPayments')) return res.status(403).json({ error: noAccess('undoPayments') });
     if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.params.rowId)) return res.status(400).json({ error: 'Invalid ID format' });
     const inv = await Invoice.findById(req.params.id);
     if (!inv) return res.status(404).json({ error: 'Not found' });
@@ -887,12 +888,186 @@ router.delete('/:id/payments/:rowId', requirePermission('invoices'), async (req,
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 
+// ══════════════════════════════════════════════════════════════════
+// EDIT a saved bill: items, quantities, prices, taxes, discount, tax mode, notes and buyer details.
+// Everything linked to it follows: stock (only the difference in what was handed over), the bill's
+// own book entries (sale and tax), the customer's balance, and its paid / balance / status.
+// Payments stay exactly as they are. Customer, date, number and type can't change (numbering, books).
+// ══════════════════════════════════════════════════════════════════
+const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+const sameId = (a, b) => String(a || '') === String(b || '');
+const fmt = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qtyStr = v => String(Math.round((Number(v) || 0) * 1000) / 1000);
+const taxStr = tls => (tls || []).map(t => t.taxCode).sort().join(', ') || 'no tax';
+
+// What changed, in words (kept on the bill's edit history)
+function describeEdit(oldInv, lines, upd) {
+  const out = [];
+  for (const { it, old } of lines) {
+    if (!old) { out.push(`Added ${it.productName}: ${qtyStr(it.qty)} × ${fmt(it.unitPrice)}`); continue; }
+    if (old.productName !== it.productName) out.push(`Renamed ${old.productName} to ${it.productName}`);
+    if (Math.abs((old.qty || 0) - it.qty) > 1e-9) out.push(`${it.productName}: qty ${qtyStr(old.qty)} → ${qtyStr(it.qty)}`);
+    if (Math.abs((old.unitPrice || 0) - it.unitPrice) > 0.004) out.push(`${it.productName}: price ${fmt(old.unitPrice)} → ${fmt(it.unitPrice)}`);
+    if (taxStr(old.taxLines) !== taxStr(it.taxLines)) out.push(`${it.productName}: taxes ${taxStr(old.taxLines)} → ${taxStr(it.taxLines)}`);
+  }
+  for (const o of oldInv.items) if (!lines.some(l => l.old && sameId(l.old._id, o._id))) out.push(`Removed ${o.productName} (${qtyStr(o.qty)})`);
+  if (Math.abs((oldInv.discount || 0) - upd.discount) > 0.004) out.push(`Discount ${fmt(oldInv.discount)} → ${fmt(upd.discount)}`);
+  if (!!oldInv.taxInclusive !== !!upd.taxInclusive) out.push(upd.taxInclusive ? 'Prices now include tax' : 'Tax now added on top of prices');
+  if (!!oldInv.taxInvoice !== !!upd.taxInvoice) out.push(upd.taxInvoice ? 'Made a Tax Invoice' : 'Made a Standard invoice');
+  return out;
+}
+
+router.put('/:id', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const inv = await Invoice.findById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Not found' });
+    if (inv.type === 'credit_note') return res.status(400).json({ error: 'A credit note can\'t be edited. Delete it and make the return again.' });
+    const isBill = inv.type === 'invoice';
+    if (isBill ? !hasPermission(req, 'editInvoices') : !hasPermission(req, 'proformas'))
+      return res.status(403).json({ error: noAccess(isBill ? 'editInvoices' : 'proformas') });
+    if (!isBill && inv.converted) return res.status(400).json({ error: `This proforma is already ${inv.convertedToNo || 'an invoice'}. Edit that bill instead.` });
+    if (isBill && ((inv.credited || 0) > 0.004 || await Invoice.exists({ creditNoteFor: inv._id })))
+      return res.status(400).json({ error: 'This bill has returns (credit notes). Delete those first, then edit the bill.' });
+
+    const body = req.body || {};
+    if (!Array.isArray(body.items) || !body.items.length) return res.status(400).json({ error: 'A bill needs at least one item' });
+
+    // ── the new lines; a line that keeps its product (and loose / location) keeps its deliveries ──
+    const oldById = new Map(inv.items.map(i => [String(i._id), i]));
+    const used = new Set();
+    const lines = [];
+    for (const [k, raw] of body.items.entries()) {
+      const name = String(raw.productName || '').trim();
+      const qty = Number(raw.qty), unitPrice = Number(raw.unitPrice);
+      if (!name) return res.status(400).json({ error: `Line ${k + 1}: enter the item name` });
+      if (!(qty > 0)) return res.status(400).json({ error: `${name}: the quantity must be more than 0` });
+      if (!(unitPrice >= 0)) return res.status(400).json({ error: `${name}: enter a price` });
+      const product = mongoose.isValidObjectId(raw.product) ? String(raw.product) : null;
+      const location = mongoose.isValidObjectId(raw.location) ? String(raw.location) : null;
+      let old = raw._id && !used.has(String(raw._id)) ? oldById.get(String(raw._id)) : null;
+      if (old && !(sameId(old.product, product) && !!old.looseMode === !!raw.looseMode && sameId(old.location, location))) old = null;
+      if (old) used.add(String(old._id));
+      const it = {
+        product: product || undefined, productName: name, sku: String(raw.sku || ''), qty, unit: String(raw.unit || 'pcs'), unitPrice,
+        looseMode: !!raw.looseMode, location: location || undefined, locationName: String(raw.locationName || ''),
+        taxLines: (Array.isArray(raw.taxLines) ? raw.taxLines : []).filter(t => t && t.taxCode)
+          .map(t => ({ taxCode: String(t.taxCode), taxName: String(t.taxName || ''), rate: Number(t.rate) || 0, reducedBy: Array.isArray(t.reducedBy) ? t.reducedBy.map(String) : [] })),
+      };
+      if (old) { it._id = old._id; it.trackStock = old.trackStock; it.returnedQty = old.returnedQty || 0; }
+      lines.push({ it, old });
+    }
+    const fresh = lines.filter(l => !l.old).map(l => l.it);
+    await stampTrackStock(fresh);
+    const items = lines.map(l => l.it);
+    const taxMap = await stampTaxFlags(items);
+
+    const upd = {
+      discount: r2(body.discount), taxInclusive: body.taxInclusive === undefined ? inv.taxInclusive : !!body.taxInclusive,
+      taxInvoice: body.taxInvoice === undefined ? inv.taxInvoice : !!body.taxInvoice,
+    };
+    if (upd.discount < 0) return res.status(400).json({ error: 'The discount can\'t be below 0' });
+    const { subtotal, totalTax, businessTaxTotal, breakdown } = calcTaxes(items, upd.taxInclusive);
+    const total = r2((upd.taxInclusive ? items.reduce((s, i) => s + (i.lineTotal || 0), 0) : subtotal + totalTax) - upd.discount);
+    if (total < 0) return res.status(400).json({ error: 'The discount is more than the bill' });
+    const paid = r2(inv.paid);
+    if (isBill && total < paid - 0.004)
+      return res.status(400).json({ error: `${fmt(paid)} is already paid on this bill, more than the new total ${fmt(total)}. Undo a payment first (open the bill → Payments), then edit.` });
+
+    // ── deliveries: kept lines keep what was handed over (a fully delivered line stays fully delivered);
+    // new lines are handed over now, unless nothing on the bill has been handed over yet ──
+    const handedOverAny = inv.items.some(i => i.trackStock !== false && (i.deliveredQty || 0) > 0);
+    const allDelivered = inv.items.every(i => i.trackStock === false || (i.deliveredQty || 0) >= (i.qty || 0) - 1e-9);
+    const lastDelivery = inv.items.flatMap(i => (i.deliveries || []).map(d => d.date)).sort((a, b) => b - a)[0] || inv.date;
+    const stockMoves = [];   // [item, +qty to take out / −qty to put back]
+    if (isBill) {
+      for (const { it, old } of lines) {
+        if (it.trackStock === false) { it.deliveredQty = it.qty; it.deliveries = [{ qty: it.qty, date: old ? ((old.deliveries || [])[0] || {}).date || inv.date : inv.date }]; if (old && old.trackStock !== false) stockMoves.push([old, -(old.deliveredQty || 0)]); continue; }
+        if (!old) {
+          const now = handedOverAny || allDelivered;
+          it.deliveredQty = now ? it.qty : 0;
+          it.deliveries = now ? [{ qty: it.qty, date: allDelivered ? lastDelivery : new Date() }] : [];
+          if (now) stockMoves.push([it, it.qty]);
+          continue;
+        }
+        const was = old.deliveredQty || 0;
+        const full = was >= (old.qty || 0) - 1e-9;
+        const nowQty = full ? it.qty : Math.min(was, it.qty);
+        const deliveries = (old.deliveries || []).map(d => ({ _id: d._id, qty: d.qty, date: d.date }));
+        let diff = nowQty - was;
+        if (diff > 1e-9) { if (deliveries.length) deliveries[deliveries.length - 1].qty += diff; else deliveries.push({ qty: diff, date: inv.date }); }
+        else while (diff < -1e-9 && deliveries.length) {
+          const d = deliveries[deliveries.length - 1], take = Math.min(d.qty, -diff);
+          d.qty -= take; diff += take; if (d.qty <= 1e-9) deliveries.pop();
+        }
+        it.deliveredQty = nowQty; it.deliveries = deliveries;
+        if (Math.abs(nowQty - was) > 1e-9) stockMoves.push([it, nowQty - was]);
+      }
+      for (const o of inv.items) if (!used.has(String(o._id)) && o.trackStock !== false && (o.deliveredQty || 0) > 0) stockMoves.push([o, -(o.deliveredQty || 0)]);
+    } else for (const it of items) { it.deliveredQty = 0; it.deliveries = []; }
+
+    // ── the bill's own book entries (the sale and its taxes; payments are left alone) ──
+    let raiseRows = [];
+    if (isBill) {
+      const rows = await Ledger.find({ sourceType: 'invoice', sourceId: inv._id });
+      const isPayment = r => !!r.narration || (r.account === 'Accounts Receivable' && (r.credit || 0) > 0)
+        || (['cash', 'bank', 'cheque'].includes(r.accountType) && (r.debit || 0) > 0);
+      raiseRows = rows.filter(r => !isPayment(r));
+      const arRaised = raiseRows.filter(r => r.account === 'Accounts Receivable').reduce((s, r) => s + (r.debit || 0), 0);
+      if (Math.abs(arRaised - (inv.total || 0)) > 0.01)
+        return res.status(400).json({ error: `This bill's book entries (${fmt(arRaised)}) don't match its total (${fmt(inv.total)}), so it can't be edited safely. Check it in the Ledger.` });
+    }
+
+    // ── apply to the bill (checked before anything else is changed) ──
+    const before = { items: inv.items, discount: inv.discount, taxInclusive: inv.taxInclusive, taxInvoice: inv.taxInvoice, total: inv.total };
+    const changes = describeEdit(before, lines, upd);
+    const DETAILS = ['customerTin', 'customerAddress', 'customerPhone', 'placeOfSupply', 'notes'];
+    for (const k of DETAILS) if (body[k] !== undefined && String(body[k] || '') !== String(inv[k] || '')) { changes.push(k === 'notes' ? 'Notes changed' : 'Buyer details changed'); inv[k] = String(body[k] || ''); }
+    for (const k of ['dueDate', 'dateOfDelivery']) if (body[k] !== undefined) {
+      const v = body[k] ? new Date(body[k]) : undefined;
+      if (v && isNaN(v)) return res.status(400).json({ error: 'Invalid date' });
+      const was = inv[k] ? new Date(inv[k]).toISOString().slice(0, 10) : '', now = v ? v.toISOString().slice(0, 10) : '';
+      if (was !== now) { changes.push(k === 'dueDate' ? `Due date ${was || 'none'} → ${now || 'none'}` : 'Date of delivery changed'); inv[k] = v; }
+    }
+    if (!inv.customer && body.customerName !== undefined) {
+      const nm = String(body.customerName || '').trim() || 'Walk-in Customer';
+      if (nm !== inv.customerName) { changes.push(`Name on the bill ${inv.customerName} → ${nm}`); inv.customerName = nm; }
+    }
+    if (!changes.length) return res.json(inv);
+    const oldTotal = r2(inv.total);
+    inv.items = items;
+    inv.subtotal = subtotal; inv.taxAmount = totalTax; inv.businessTaxAmount = businessTaxTotal; inv.taxBreakdown = breakdown;
+    inv.discount = upd.discount; inv.taxInclusive = upd.taxInclusive; inv.taxInvoice = upd.taxInvoice;
+    inv.total = total;
+    if (!isBill) inv.balance = total;
+    inv.edits = [...(inv.edits || []), { at: new Date(), by: (req.user && (req.user.name || req.user.username)) || '', oldTotal, newTotal: total, changes }];
+    await inv.validate();
+
+    if (isBill) {
+      // stock: only the difference in what was handed over
+      for (const [it, q] of stockMoves) { if (q > 0) await deductStock(it, q); else await restoreStock(it, -q); }
+      // book entries: the sale and tax rows again, in the same place in statements (same date / time)
+      const first = raiseRows.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0];
+      const desc = (raiseRows.find(r => r.account === 'Accounts Receivable') || {}).description || `Invoice ${inv.invoiceNo}`;
+      const fresh = invoiceRaiseEntries(inv, breakdown, desc, taxMap).map(r => first && first.createdAt ? { ...r, createdAt: first.createdAt } : r);
+      await Ledger.deleteMany({ _id: { $in: raiseRows.map(r => r._id) } });
+      await Ledger.insertMany(fresh);
+      // the customer owes the difference
+      if (inv.customer && Math.abs(total - oldTotal) > 0.004) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: r2(total - oldTotal) } });
+    }
+    await inv.save();
+    res.json(inv);
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+
 // DELETE invoice / proforma / credit note
 router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const inv = await Invoice.findById(req.params.id);
     if (!inv) return res.status(404).json({ error:'Not found' });
+    // A quotation holds no money or stock; a bill or credit note needs its own switch (Users)
+    if (inv.type !== 'proforma' && !hasPermission(req, 'deleteInvoices')) return res.status(403).json({ error: noAccess('deleteInvoices') });
 
     if (inv.type === 'invoice') {
       if (await Invoice.exists({ creditNoteFor: inv._id }))

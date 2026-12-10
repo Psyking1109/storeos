@@ -867,13 +867,13 @@ const PERM_GROUPS=[
   {label:'Stock',keys:[['inventory','Inventory'],['categories','Categories']]},
   {label:'Accounts',keys:[['cashAccounts','Cash Accounts'],['expenses','Expenses'],['banking','Banking'],['cheques','Cheques'],['ledger','Ledger'],['chartOfAccounts','Chart of Accounts'],['trialBalance','Trial Balance'],['taxAccounts','Tax Accounts'],['dailyReport','Daily Report'],['taxReport','Tax Report'],['monthlyTax','Monthly Tax']]},
   {label:'Setup',keys:[['invoiceSettings','Invoice Settings'],['locations','Locations'],['taxRates','Tax Rates'],['userManagement','Users'],['companySettings','Company']]},
-  {label:'Other',keys:[['canDeleteRecords','Can Delete Records (undo receipts, delete entries)'],['canEditPastEntries','Can Edit Past Entries'],['editOpeningBalances','Can Edit Opening Balances (cash, bank, customers)']]}
+  {label:'Edit, delete & undo (only for people you choose)',keys:[['editInvoices','Edit bills (items, prices, taxes)'],['deleteInvoices','Delete bills & credit notes'],['undoPayments','Undo payments & receipts (bills, customers, purchases, transfers, held money, bank matches, tax settlements)'],['canDeleteRecords','Delete entries (cash book, bank, ledger, expenses, cheques)'],['canEditPastEntries','Edit past entries (cash book, ledger)'],['editOpeningBalances','Edit opening balances (cash, bank, customers)'],['deleteMasterData','Delete customers, suppliers, products, categories & accounts']]}
 ];
 const ROLE_DEFAULTS={
-  admin:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:true,locations:true,taxRates:true,userManagement:true,companySettings:true,canDeleteRecords:true,canEditPastEntries:true,editOpeningBalances:true},
-  manager:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:true,editOpeningBalances:false},
-  cashier:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:true,expenses:false,banking:false,cheques:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false},
-  viewer:{dashboard:true,invoices:false,proformas:false,undelivered:false,customers:false,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:false,expenses:false,banking:false,cheques:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false}
+  admin:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:true,locations:true,taxRates:true,userManagement:true,companySettings:true,canDeleteRecords:true,canEditPastEntries:true,editOpeningBalances:true,editInvoices:true,deleteInvoices:true,undoPayments:true,deleteMasterData:true},
+  manager:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:true,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false},
+  cashier:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:true,expenses:false,banking:false,cheques:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false},
+  viewer:{dashboard:true,invoices:false,proformas:false,undelivered:false,customers:false,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:false,expenses:false,banking:false,cheques:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false}
 };
 function applyRoleDefaults(){eUser.value.permissions={...(ROLE_DEFAULTS[eUser.value.role]||ROLE_DEFAULTS.cashier)};}
 const eBAcc=ref({});const eBTx=ref({});const eChq=ref({});const chqStsData=ref({});
@@ -1356,6 +1356,46 @@ function calcInv(){try{
     :(sub+totCustTax)-(nInv.value.discount||0);
   nInv.value.balance=nInv.value.total-(nInv.value.paid||0);
 }catch(e){console.error('calcInv error:',e);}}
+// Edit a saved bill in the same window (PUT /invoices/:id): items, prices, taxes, discount, notes, buyer details.
+// Customer, date, number and type stay; payments stay as they are (recorded / undone from the bill).
+const canEditInv=i=>!!i&&((i.type==='invoice'&&perm('editInvoices')&&!(n(i.credited)>0))||(i.type==='proforma'&&!i.converted&&perm('proformas')));
+async function openEditInv(inv){
+  mErr.value='';
+  let x;try{x=await api('GET','/invoices/'+inv._id);}catch(e){alert(e.message);return;}
+  await Promise.all([loadTxRates(),loadInvTypes()]);
+  const d=v=>v?ymd(new Date(v)):'';
+  const items=(x.items||[]).map(it=>({_id:it._id,product:it.product&&it.product._id?it.product._id:it.product||null,productName:it.productName,sku:it.sku||'',qty:it.qty,unit:it.unit||'pcs',unitPrice:it.unitPrice,
+    looseMode:!!it.looseMode,location:it.location||undefined,locationName:it.locationName||'',trackStock:it.trackStock!==false,deliveredQty:it.deliveredQty||0,
+    taxLines:(it.taxLines||[]).map(tl=>({taxCode:tl.taxCode,taxName:tl.taxName,rate:tl.rate,reducedBy:tl.reducedBy||[],businessTax:!!tl.businessTax,amount:tl.amount||0})),
+    taxAmount:it.taxAmount||0,lineSubtotal:it.lineSubtotal||0,lineTotal:it.lineTotal||0}));
+  const t=invTypes.value.find(t=>t._id===(x.invoiceType&&x.invoiceType._id||x.invoiceType));
+  const cfg=t&&t.taxConfig?t.taxConfig:[];const toggled={};
+  for(const tc of cfg)if(tc.mode==='toggle')toggled[tc.taxCode]=items.some(it=>it.taxLines.some(tl=>tl.taxCode===tc.taxCode));
+  nInv.value={...fInv(),editId:x._id,editNo:x.invoiceNo,type:x.type,customer:x.customer&&x.customer._id?x.customer._id:(x.customer||''),customerName:x.customerName,
+    customerTin:x.customerTin||'',customerAddress:x.customerAddress||'',customerPhone:x.customerPhone||'',placeOfSupply:x.placeOfSupply||'',
+    dateOfDelivery:d(x.dateOfDelivery),date:d(x.date),dueDate:d(x.dueDate),taxInclusive:!!x.taxInclusive,taxInvoice:!!x.taxInvoice,
+    invoiceType:t?t._id:'',invoiceTypeName:x.invoiceTypeName||'',invTypeTaxConfig:cfg,toggledTaxes:toggled,items,discount:x.discount||0,
+    paid:x.paid||0,editPaid:x.paid||0,paymentMode:'',notes:x.notes||'',editTotal:x.total||0};
+  invNoPreview.value=x.invoiceNo;iSrch.value='';iSrchRes.value=[];
+  // opened from the bill's window: it closes, and opens again (changed) after saving
+  nInv.value.editFromDetail=mInvDetail.value;mInvDetail.value=false;
+  calcInv();loadCusts();mInv.value=true;
+}
+async function saveEditInv(){
+  const I=nInv.value;
+  for(const [k,it] of I.items.entries()){if(!String(it.productName||'').trim()){mErr.value='Line '+(k+1)+': enter the item name';return;}if(!(n(it.qty)>0)){mErr.value=(it.productName||'Line '+(k+1))+': the quantity must be more than 0';return;}}
+  if(I.type==='invoice'&&n(I.total)<n(I.editPaid)-0.004){mErr.value=f(I.editPaid)+' is already paid on this bill, more than the new total '+f(I.total)+'. Undo a payment first (open the bill → Payments), then edit.';return;}
+  const keep=['_id','product','productName','sku','qty','unit','unitPrice','looseMode','location','locationName','taxLines'];
+  const body={items:I.items.map(it=>Object.fromEntries(keep.filter(k=>it[k]!==undefined).map(k=>[k,k==='taxLines'?it.taxLines.map(({taxCode,taxName,rate,reducedBy})=>({taxCode,taxName,rate,reducedBy})):k==='qty'||k==='unitPrice'?n(it[k]):it[k]]))),
+    discount:n(I.discount),taxInclusive:!!I.taxInclusive,taxInvoice:!!I.taxInvoice,notes:I.notes||'',dueDate:I.dueDate||'',dateOfDelivery:I.dateOfDelivery||'',
+    customerTin:I.customerTin||'',customerAddress:I.customerAddress||'',customerPhone:I.customerPhone||'',placeOfSupply:I.placeOfSupply||''};
+  if(!I.customer)body.customerName=String(I.customerName||'').trim()||'Walk-in Customer';
+  saving.value=true;mErr.value='';
+  try{const r=await api('PUT','/invoices/'+I.editId,body);mInv.value=false;loadInvs();if(I.customer)loadCusts();
+    if(I.editFromDetail){openInvDetail(r);}}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;
+}
 function openNewInv(docType){nInv.value=fInv();if(docType)nInv.value.type=docType;invNoPreview.value='';previewInvNo();iSrch.value='';iSrchRes.value=[];mErr.value='';loadCusts();loadTxRates();loadInvTypes();loadCas();loadBaccs();mInv.value=true;}
 // Paid in several parts (more cheques / transfers / cash): "Payment Received" is the total; the first part
 // (Payment Mode above) is what is left after the extra parts
@@ -1505,6 +1545,7 @@ function confirmOverpay(){
   mOverpay.value=false;o.then({use:o.use,purpose:String(o.purpose||'').trim()});
 }
 async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least one item';return;}
+  if(nInv.value.editId)return saveEditInv();
   if(ov&&ov.type)ov=null;   // called from a click (the event), not from the popup
   const extras=nInv.value.type==='invoice'?(nInv.value.extraPays||[]):[];
   if(extras.length){
@@ -2422,12 +2463,12 @@ const poTimeline=computed(()=>{
   const modeName={bank:'bank',cash:'cash',cheque:'cheque',endorsed:'endorsed cheque'};
   for(const st of (po.paymentStages||[]))
     ev.push({key:'p'+st._id,date:st.date,icon:st.previous?'🕘':st.linked?'🔗':'💰',text:(st.previous?'Paid before StoreOS — ':st.linked?'Linked payment — ':'Payment — ')+f(st.amount)+(st.previous?'':' — '+(modeName[st.paymentMode]||st.paymentMode))+(st.previous&&st.taxAmount?' · '+st.taxCode+' '+f(st.taxAmount)+(st.taxClaim?' (this month\'s tax statement)':' (not claimed here)'):''),
-      sub:[st.billNo?'Supplier bill '+st.billNo:'',st.description,st.reference?'#'+st.reference:''].filter(Boolean).join(' · '),undo:()=>delPayStage(st._id),undoLabel:'Undo'});
+      sub:[st.billNo?'Supplier bill '+st.billNo:'',st.description,st.reference?'#'+st.reference:''].filter(Boolean).join(' · '),undo:perm('undoPayments')?()=>delPayStage(st._id):null,undoLabel:'Undo'});
   for(const rc of (po.receipts||[])){
     const qty=(rc.lines||[]).reduce((s,l)=>s+n(l.qty),0);
     ev.push({key:'r'+rc._id,date:rc.date,icon:'📦',text:'Goods received — '+qty+' items',
       sub:[rc.billNo?'Supplier bill '+rc.billNo:'',(rc.lines||[]).map(l=>((po.items||[])[l.lineIndex]?.productName||'line '+(l.lineIndex+1))+' '+l.qty).join(', '),rc.note].filter(Boolean).join(' · '),
-      undo:()=>delReceipt(rc),undoLabel:'Undo'});
+      undo:perm('undoPayments')?()=>delReceipt(rc):null,undoLabel:'Undo'});
   }
   (po.landingCosts||[]).forEach((lc,i)=>ev.push({key:'c'+i,date:lc.date||po.date,icon:lc.kind==='tax'?'🧾':'🚚',text:(lc.kind==='tax'?'Tax paid — ':'Extra cost — ')+lcLabel(lc),
     sub:'',undo:po.isFinalized?null:()=>delExtraCost(i),undoLabel:'Remove'}));
@@ -2633,7 +2674,7 @@ openBAcc,saveBAcc,delBAcc,openBankInOut,delBankEntry,mCashEntry,eCashEnt,openCas
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
-openLoc,saveLoc,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
+openLoc,saveLoc,openEditInv,saveEditInv,canEditInv,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
 loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,openQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,numStd,saveStdNumbering,invTypePreview,invTypeUsesIrd,irdPreviewShown,cycleLabel,

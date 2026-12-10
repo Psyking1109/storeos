@@ -11,6 +11,7 @@ const CashEntry    = require('../models/CashEntry');
 const Invoice      = require('../models/Invoice');
 const Purchase     = require('../models/Purchase');
 const { deleteJournal, updateJournal, postJournal } = require('../utils/journal');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // Opening balance in the books: Dr the till / Cr Opening Balance Equity (same as bank accounts)
 async function postCashOpening(acc) {
@@ -93,7 +94,7 @@ router.post('/:id/entry', requireAuth, manage, async (req, res) => {
 });
 
 // DELETE (soft)
-router.delete('/:id', requireAuth, manage, async (req, res) => {
+router.delete('/:id', requireAuth, manage, sw('deleteMasterData'), async (req, res) => {
   try { await CashAccount.findByIdAndUpdate(req.params.id, { active: false }); res.json({ message: 'Deactivated' }); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -174,7 +175,7 @@ async function undoTransfer(id) {
 }
 router.delete('/transfers/:id', requireAuth, manage, async (req, res) => {
   try {
-    if (!hasPermission(req, 'canDeleteRecords')) return res.status(403).json({ error: noAccess('canDeleteRecords') });
+    if (!hasPermission(req, 'undoPayments')) return res.status(403).json({ error: noAccess('undoPayments') });
     const t = await undoTransfer(req.params.id);
     res.json({ message: `Transfer of ${t.amount} undone: ${t.fromAccountName} got it back` });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }

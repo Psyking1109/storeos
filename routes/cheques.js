@@ -23,6 +23,7 @@ const { chequeReturned } = require('../utils/customerReceipts');
 
 const RECV = 'Cheques Receivable', PAYB = 'Cheques Payable';
 const { chequeBack } = require('../utils/heldMoney');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 function rows(chq, date, description, lines) {
   const base = { date: date || new Date(), description, reference: chq.chequeNo, sourceType: 'cheque', sourceId: chq._id };
@@ -337,7 +338,7 @@ router.post('/:id/endorse', async (req, res) => {
 // POST reverse an endorsement
 //   mode 'undo'    — entered by mistake / payee handed it back unused: back in hand, as if never endorsed
 //   mode 'bounced' — dishonoured in the payee's hands: we owe the payee again, the customer owes us again
-router.post('/:id/endorsement/reverse', async (req, res) => {
+router.post('/:id/endorsement/reverse', sw('undoPayments'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
     const chq = await Cheque.findById(req.params.id);
@@ -393,7 +394,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE only a pending cheque entered directly on the Cheques page (anything else: cancel it instead)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', sw('canDeleteRecords'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
     const chq = await Cheque.findById(req.params.id);

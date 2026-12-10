@@ -85,6 +85,7 @@ tbody tr:hover td{background:rgba(255,255,255,.02)}
 .fc{background:var(--bg);border:1px solid var(--brd2);color:var(--txt);padding:7px 10px;border-radius:var(--r);font-family:var(--fb);font-size:13px;width:100%;transition:border-color .15s}
 .fc:focus{outline:none;border-color:var(--acc)}.fc option{background:var(--sur2)}
 select.fc{cursor:pointer}textarea.fc{resize:vertical;min-height:60px}
+.fc:disabled{opacity:.55;cursor:not-allowed}
 /* BADGE */
 .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:10px;font-weight:600;font-family:var(--fm);text-transform:uppercase;letter-spacing:.5px}
 .bpaid{background:rgba(39,192,122,.15);color:var(--grn)}.bpend{background:rgba(240,165,0,.15);color:var(--acc)}
@@ -351,7 +352,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
               <td class="mn" style="text-align:right;cursor:pointer;text-decoration:underline;text-underline-offset:2px" @click="openCommitDrill(p,'proforma')">{{proformaQty(p)}}</td><td class="mn" style="text-align:right;cursor:pointer;text-decoration:underline;text-underline-offset:2px;color:var(--blu)" @click="openCommitDrill(p,'onorder')">{{onOrderQty(p)}}</td>
               <td class="mn" style="text-align:right;cursor:pointer;text-decoration:underline;text-underline-offset:2px;color:var(--org)" @click="openCommitDrill(p,'invoiced')">{{undeliveredQty(p)}}</td></template>
               <td class="mn" style="text-align:right">{{p.trackStock===false?'—':f(p.stock*p.costPrice)}}</td>
-              <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openProd(p)">Edit</button><button v-if="p.trackStock!==false" class="btn btn-o btn-sm" @click="openStk(p)">Stock</button><button class="btn btn-b btn-sm" @click="viewStockMovement(p._id)">📊</button><button class="btn btn-d btn-sm" @click="delProd(p._id)">Del</button></div></td>
+              <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openProd(p)">Edit</button><button v-if="p.trackStock!==false" class="btn btn-o btn-sm" @click="openStk(p)">Stock</button><button class="btn btn-b btn-sm" @click="viewStockMovement(p._id)">📊</button><button v-if="perm('deleteMasterData')" class="btn btn-d btn-sm" @click="delProd(p._id)">Del</button></div></td>
             </tr>
           </tbody>
         </table></div></div>
@@ -380,7 +381,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td class="mn" style="text-align:right;cursor:pointer;text-decoration:underline;text-underline-offset:2px" @click="openCommitDrill(p,'proforma')">{{proformaQty(p)}}</td><td class="mn" style="text-align:right;cursor:pointer;text-decoration:underline;text-underline-offset:2px;color:var(--blu)" @click="openCommitDrill(p,'onorder')">{{onOrderQty(p)}}</td>
             <td class="mn" style="text-align:right;cursor:pointer;text-decoration:underline;text-underline-offset:2px;color:var(--org)" @click="openCommitDrill(p,'invoiced')">{{undeliveredQty(p)}}</td></template>
             <td class="mn" style="text-align:right">{{p.trackStock===false?'—':f(p.stock*p.costPrice)}}</td>
-            <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openProd(p)">Edit</button><button v-if="p.trackStock!==false" class="btn btn-o btn-sm" @click="openStk(p)">Stock</button><button class="btn btn-b btn-sm" @click="viewStockMovement(p._id)">📊</button><button class="btn btn-d btn-sm" @click="delProd(p._id)">Del</button></div></td>
+            <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openProd(p)">Edit</button><button v-if="p.trackStock!==false" class="btn btn-o btn-sm" @click="openStk(p)">Stock</button><button class="btn btn-b btn-sm" @click="viewStockMovement(p._id)">📊</button><button v-if="perm('deleteMasterData')" class="btn btn-d btn-sm" @click="delProd(p._id)">Del</button></div></td>
           </tr>
           <tr v-if="!prodsShown.length"><td colspan="12" class="emp"><div class="eic">📦</div><div>No products found</div></td></tr>
         </tbody>
@@ -405,7 +406,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <span style="font-size:13px;font-weight:600;color:var(--txt)">{{c.name}}</span>
           <span v-if="c.description" style="font-size:11px;color:var(--tx3)">{{c.description}}</span>
           <button class="btn btn-o btn-sm" @click="mCat=true;eCat={...c}">Edit</button>
-          <button class="btn btn-d btn-sm" @click="delCat(c._id)">×</button>
+          <button v-if="perm('deleteMasterData')" class="btn btn-d btn-sm" @click="delCat(c._id)">×</button>
         </div>
         <div v-if="!savedCats.length" style="color:var(--tx3);font-size:13px;padding:4px">No categories yet. Click + New Category to add one.</div>
       </div>
@@ -543,8 +544,9 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <button v-if="i.type==='proforma'&&!i.converted" class="btn btn-g btn-sm" @click="convertToInvoice(i)" :disabled="converting">{{converting?'…':'→ Invoice'}}</button>
             <button v-if="i.type==='invoice'&&i.balance>0" class="btn btn-g btn-sm" @click="openPay(i,'inv')">Pay</button>
             <button v-if="i.type==='invoice'&&!i.isReturn&&i.status!=='pending'" class="btn btn-o btn-sm" @click="openReturn(i)">Return</button>
+            <button v-if="canEditInv(i)" class="btn btn-o btn-sm" @click="openEditInv(i)" title="Change items, prices, taxes">✏️ Edit</button>
             <button class="btn btn-b btn-sm" @click="printInvoice(i)" title="Print">🖨</button>
-            <button class="btn btn-d btn-sm" @click="delInv(i._id)">Del</button>
+            <button v-if="i.type==='proforma'||perm('deleteInvoices')" class="btn btn-d btn-sm" @click="delInv(i._id)">Del</button>
           </div></td>
         </tr>
         <tr v-if="!invs.length"><td colspan="12" class="emp"><div class="eic">{{pg==='pro'?'📝':pg==='undel'?'🚚':'📋'}}</div><div>{{invFiltered?'No bills match these filters':pg==='pro'?'No proformas':pg==='undel'?'No undelivered invoices':'No invoices'}}</div></td></tr>
@@ -691,7 +693,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                       <div>{{row.description}}</div>
                       <div style="font-size:9px;color:var(--tx3);text-transform:uppercase;margin-top:1px">{{row.source}}</div>
                     </div>
-                    <button v-if="row.source==='transfer'&&perm('canDeleteRecords')" class="btn btn-d btn-sm" style="padding:2px 8px;font-size:11px;flex-shrink:0" @click.stop="undoXfer({_id:row.sourceId,amount:row.amount,description:row.description})" title="Undo this transfer: both balances go back">↩ Undo</button>
+                    <button v-if="row.source==='transfer'&&perm('undoPayments')" class="btn btn-d btn-sm" style="padding:2px 8px;font-size:11px;flex-shrink:0" @click.stop="undoXfer({_id:row.sourceId,amount:row.amount,description:row.description})" title="Undo this transfer: both balances go back">↩ Undo</button>
                     <!-- Edit/Del appear only on selected row -->
                     <div v-if="selectedCashRow===ri&&row.editable" style="display:flex;gap:4px;flex-shrink:0" @click.stop>
                       <button v-if="perm('canEditPastEntries')" class="btn btn-o btn-sm" @click="editCashEntry(row);selectedCashRow=null" style="padding:2px 8px;font-size:11px">✏️ Edit</button>
@@ -730,7 +732,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td><span class="badge" :class="t.toType==='cash'?'bin':'bpart'">{{t.toType}}</span> {{t.toAccountName}}</td>
             <td class="mn fw" style="text-align:right">{{f(t.amount)}}</td><td>{{t.description}}</td>
             <td><span class="badge" :class="t.ledgered?'bpaid':'bdrft'">{{t.ledgered?'Yes':'No'}}</span></td>
-            <td><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="undoXfer(t)" title="Put the money back: both balances return and the transfer is removed">↩ Undo</button></td>
+            <td><button v-if="perm('undoPayments')" class="btn btn-d btn-sm" @click="undoXfer(t)" title="Put the money back: both balances return and the transfer is removed">↩ Undo</button></td>
           </tr>
           <tr v-if="!xfers.length"><td colspan="7" class="emp">No transfers yet</td></tr>
         </tbody>
@@ -782,7 +784,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <span v-if="p.returned" class="badge bpend" style="margin-left:6px">cheque cancelled — held again</span></td>
               <td style="text-align:right" class="mn" :style="p.returned?'text-decoration:line-through':''">{{f(p.amount)}}</td>
               <td></td>
-              <td><button v-if="perm('canDeleteRecords')&&!p.returned" class="btn btn-d btn-sm" @click="delHeldPay(h,p)">Undo</button></td>
+              <td><button v-if="perm('undoPayments')&&!p.returned" class="btn btn-d btn-sm" @click="delHeldPay(h,p)">Undo</button></td>
             </tr>
           </template>
         </tbody>
@@ -802,7 +804,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <td class="mn cm" style="font-size:11px">{{e.paymentMethod}}<span v-if="e.chequeNo"> #{{e.chequeNo}}</span><div v-if="e.accountName" style="font-size:10px">{{e.accountName}}</div>
             <span v-if="e.source==='journal'||e.source==='banktx'" class="badge bpend" style="font-size:9px" title="Paid with − Out on a till / bank">− Out</span></td>
           <td style="text-align:right;font-family:var(--fm);font-weight:700;color:var(--red)">{{f(e.amount)}}</td>
-          <td><button v-if="e.source==='journal'?perm('canDeleteRecords'):e.source!=='banktx'" class="btn btn-d btn-sm" @click="delExp(e)">Del</button></td>
+          <td><button v-if="perm('canDeleteRecords')&&e.source!=='banktx'" class="btn btn-d btn-sm" @click="delExp(e)">Del</button></td>
         </tr>
         <tr v-if="!exps.length"><td colspan="7" class="emp"><div class="eic">💸</div><div>No expenses. Create expense accounts in Chart of Accounts first.</div></td></tr>
       </tbody>
@@ -836,7 +838,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.holds)}}</div><div style="font-size:10px;color:var(--tx3)">Total holds</div></div>
             <div><div class="mn" style="font-size:13px;font-weight:600">{{f(a.unclearedCheques)}}</div><div style="font-size:10px;color:var(--tx3)">Total unrealized cheques</div></div>
           </div>
-          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" @click="openBankInOut(a,'deposit')" title="Money in (a deposit from cash, income…)">+ In</button><button class="btn btn-g btn-sm" @click="openBrec(a)" title="A customer paid into the bank before there is a bill: link it to bills / a customer expense later">+ Money to link</button><button class="btn btn-d btn-sm" @click="openBankInOut(a,'withdrawal')" title="Money out (an expense, charges, cash drawn…)">− Out</button><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
+          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-g btn-sm" @click="openBankInOut(a,'deposit')" title="Money in (a deposit from cash, income…)">+ In</button><button class="btn btn-g btn-sm" @click="openBrec(a)" title="A customer paid into the bank before there is a bill: link it to bills / a customer expense later">+ Money to link</button><button class="btn btn-d btn-sm" @click="openBankInOut(a,'withdrawal')" title="Money out (an expense, charges, cash drawn…)">− Out</button><button class="btn btn-o btn-sm" @click="viewStmt(a)">Statement</button><button class="btn btn-o btn-sm" @click="openBAcc(a)">Edit</button><button class="btn btn-b btn-sm" @click="openReconForAccount(a)">✅ Reconcile</button><button v-if="perm('deleteMasterData')" class="btn btn-d btn-sm" @click="delBAcc(a)">Delete</button></div>
         </div>
         <div v-if="!baccs.length" class="sc b" style="cursor:pointer" @click="openBAcc()"><div style="font-size:28px;margin-bottom:8px">🏦</div><div style="color:var(--tx2)">Add first bank account</div></div>
       </div>
@@ -868,7 +870,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <template v-else-if="l.kind==='customer'">Customer {{l.customerName}} · <span v-if="l.opening">opening balance {{f(l.opening)}}</span><span v-if="l.opening&&l.advance">, </span><span v-if="l.advance">advance {{f(l.advance)}}</span> <span class="mn" style="color:var(--tx3)">({{l.receiptNo}})</span></template>
                 <template v-else>Customer expense: {{l.purpose}} · {{l.customerName}} <span style="color:var(--tx3)">(Expenses → Customer money held)</span></template></td>
               <td></td><td style="text-align:right" class="mn">{{f(l.amount)}}</td><td></td>
-              <td><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delBrecLink(r,l)">Undo</button></td>
+              <td><button v-if="perm('undoPayments')" class="btn btn-d btn-sm" @click="delBrecLink(r,l)">Undo</button></td>
             </tr>
           </template>
           <tr v-if="!brecs.filter(r=>brecAll||n(r.left)>0.004).length"><td colspan="8" class="emp"><div class="eic">🔗</div><div>Nothing to link. Use "+ Money to link" on a bank account when a customer pays in before there is a bill.</div></td></tr>
@@ -892,7 +894,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td>{{t.description}}</td><td class="mn cm" style="font-size:10px">{{t.chequeNo||t.reference||'—'}}</td>
             <td class="mn fw" style="text-align:right" :class="t.type==='deposit'?'cg':'cr'">{{t.type==='deposit'?'+':'-'}}{{f(t.amount)}}</td>
             <td><span class="badge" :class="t.cleared?'bpaid':'bpend'">{{t.cleared?'Cleared':'Pending'}}</span></td>
-            <td><button class="btn btn-d btn-sm" @click="delBTx(t._id)">×</button></td>
+            <td><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delBTx(t._id)">×</button></td>
           </tr>
           <tr v-if="!btxs.length"><td colspan="8" class="emp"><div class="eic">🏦</div><div>No transactions</div></td></tr>
         </tbody>
@@ -942,7 +944,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                   <option v-if="['deposited','cleared'].includes(c.status)" value="depdate">Change deposit date…</option>
                   <option v-if="['deposited','cleared'].includes(c.status)" value="bounced">Bounced</option>
                   <option v-if="c.status==='pending'" value="cancelled">Return to customer</option>
-                  <option v-if="c.status==='endorsed'" value="end-undo">Undo endorsement</option>
+                  <option v-if="c.status==='endorsed'&&perm('undoPayments')" value="end-undo">Undo endorsement</option>
                   <option v-if="c.status==='endorsed'" value="end-bounced">Bounced at payee</option>
                 </template>
                 <template v-else>
@@ -951,7 +953,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                   <option v-if="c.status==='pending'" value="cancelled">Cancel</option>
                 </template>
               </select>
-              <button v-if="c.status==='pending'&&!c.postedBy" class="btn btn-d btn-sm" @click="delChq(c._id)">×</button>
+              <button v-if="c.status==='pending'&&!c.postedBy&&perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delChq(c._id)">×</button>
             </div>
           </td>
         </tr>
@@ -1763,7 +1765,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <div style="display:flex;gap:6px;margin-top:8px" @click.stop>
             <button class="btn btn-b btn-sm" @click="openJournalEntry(a)" style="font-size:10px;padding:2px 7px">+ Entry</button>
             <button class="btn btn-o btn-sm" @click="openLedgerAcc(a)" style="font-size:10px;padding:2px 7px">Edit</button>
-            <button v-if="!a.isSystem" class="btn btn-d btn-sm" @click="delLedgerAcc(a._id)" style="font-size:10px;padding:2px 7px">Del</button>
+            <button v-if="!a.isSystem&&perm('deleteMasterData')" class="btn btn-d btn-sm" @click="delLedgerAcc(a._id)" style="font-size:10px;padding:2px 7px">Del</button>
           </div>
         </div>
       </div>
@@ -1883,7 +1885,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td class="mn fw" style="text-align:right">{{f(s.amount)}}</td>
             <td style="font-size:12px">{{s.moneyAccountName}}</td>
             <td class="mn cm" style="font-size:11px">{{s.reference||'—'}}<span v-if="s.note" style="color:var(--tx3)"> · {{s.note}}</span></td>
-            <td style="text-align:right"><button class="btn btn-o btn-sm" @click="undoTxSettle(s)">Undo</button></td>
+            <td style="text-align:right"><button v-if="perm('undoPayments')" class="btn btn-o btn-sm" @click="undoTxSettle(s)">Undo</button></td>
           </tr>
         </tbody>
       </table></div>
@@ -2041,7 +2043,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                     <button class="btn btn-sm" style="background:none;border:1px solid var(--brd);color:var(--tx3)" @click="ignoreLine(line)" title="Ignore this line">Ignore</button>
                   </div>
                   <div class="fx g6" v-else>
-                    <button class="btn btn-o btn-sm" @click="undoReconcile(line)">Undo</button>
+                    <button v-if="perm('undoPayments')" class="btn btn-o btn-sm" @click="undoReconcile(line)">Undo</button>
                   </div>
                 </td>
               </tr>
@@ -2312,7 +2314,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <input v-model="eCust.openingBalance" type="number" step="0.01" class="fc" placeholder="0.00" :disabled="!!eCust._id&&!perm('editOpeningBalances')" @blur="eCust.openingBalance=Math.round(n(eCust.openingBalance)*100)/100"/></div>
         <div class="fl"><label>As at</label><input v-model="eCust.openingBalanceDate" type="date" class="fc" :disabled="!!eCust._id&&!perm('editOpeningBalances')"/></div>
       </div>
-      <div v-if="eCust._id&&!perm('editOpeningBalances')" style="font-size:10px;color:var(--tx3);margin-top:-4px">Changing the opening balance needs "Can Edit Opening Balances" (Users).</div>
+      <div v-if="eCust._id&&!perm('editOpeningBalances')" style="font-size:10px;color:var(--tx3);margin-top:-4px">Changing the opening balance needs "Edit opening balances" (Users).</div>
       <div v-if="n(eCust.openingBalance)" style="font-size:11px;margin-top:-4px" :class="n(eCust.openingBalance)>0?'cr':'cg'">
         {{n(eCust.openingBalance)>0?'The customer owes you '+f(n(eCust.openingBalance))+' brought forward':'You owe the customer '+f(-n(eCust.openingBalance))+' (advance / credit) brought forward'}}
       </div>
@@ -2494,7 +2496,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
             <div><b>{{rc.receiptNo}}</b> <span class="badge" :class="rc.kind==='payment'?'bpaid':'bpend'">{{rc.kind==='payment'?'Received':rc.kind==='payout'?'Paid out':'Refunded'}}</span> <span v-if="rc.bounced" class="badge bover">Cheque bounced / returned</span>
               <div style="font-size:11px;color:var(--tx3)">{{String(rc.date||'').slice(0,10)}} · {{rc.accountName}}<span v-if="rc.reference"> · {{rc.reference}}</span></div></div>
-            <div style="text-align:right"><div class="mn" style="font-weight:700">{{f(rc.amount)}}</div><button v-if="!rc.bounced&&perm('canDeleteRecords')" class="btn btn-d btn-sm" style="margin-top:4px" @click="undoPmReceipt(rc)" :disabled="saving">Undo</button></div>
+            <div style="text-align:right"><div class="mn" style="font-weight:700">{{f(rc.amount)}}</div><button v-if="!rc.bounced&&perm('undoPayments')" class="btn btn-d btn-sm" style="margin-top:4px" @click="undoPmReceipt(rc)" :disabled="saving">Undo</button></div>
           </div>
           <div style="font-size:12px;margin-top:6px;color:var(--tx2)">
             <template v-if="rc.kind==='payout'"><span style="color:var(--blu)">{{rc.heldFor}}{{rc.paidTo?' — paid to '+rc.paidTo:''}} (from held money)</span></template>
@@ -2511,7 +2513,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
               <td class="mn" style="font-size:11px">{{String(p.date||'').slice(0,10)}}</td>
               <td style="font-size:12px">{{p.accountName}}<span v-if="p.reference" style="color:var(--tx3)"> · {{p.reference}}</span></td>
               <td class="mn" style="text-align:right">{{f(p.amount)}}</td>
-              <td style="width:30px"><button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delOpPay(p)" :disabled="saving" title="Delete">×</button></td>
+              <td style="width:30px"><button v-if="perm('undoPayments')" class="btn btn-d btn-sm" @click="delOpPay(p)" :disabled="saving" title="Delete">×</button></td>
             </tr>
           </tbody></table>
         </template>
@@ -2574,7 +2576,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div class="fl"><label>Description</label><input v-model="eCA.description" class="fc"/></div>
       <div class="fl"><label>Opening Balance (LKR)</label><input v-model="eCA.openingBalance" type="number" step="0.01" class="fc" :disabled="!!eCA._id&&!perm('editOpeningBalances')" @blur="eCA.openingBalance=+eCA.openingBalance||0"/>
         <div v-if="eCA._id&&perm('editOpeningBalances')" style="font-size:10px;color:var(--tx3);margin-top:3px">Changing it moves the till's balance by the difference and corrects the opening entry in the books.</div>
-        <div v-else-if="eCA._id" style="font-size:10px;color:var(--tx3);margin-top:3px">Changing it needs "Can Edit Opening Balances" (Users).</div></div>
+        <div v-else-if="eCA._id" style="font-size:10px;color:var(--tx3);margin-top:3px">Changing it needs "Edit opening balances" (Users).</div></div>
     </div></div>
     <div class="mf"><button class="btn btn-o" @click="mCA=false">Cancel</button><button class="btn btn-p" @click="saveCA" :disabled="saving">Save</button></div>
   </div>
@@ -3196,11 +3198,15 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 
 <!-- INVOICE MODAL (large) -->
 <div class="mo" v-if="mInv" @click.self="mInv=false">
-  <div class="md md-xl"><div class="mh"><h3>{{nInv.type==='proforma'?'New Proforma':'New Invoice'}}</h3><button class="xbtn" @click="mInv=false">×</button></div>
+  <div class="md md-xl"><div class="mh"><h3>{{nInv.editId?'Edit '+nInv.editNo:nInv.type==='proforma'?'New Proforma':'New Invoice'}}</h3><button class="xbtn" @click="mInv=false">×</button></div>
     <div class="mb">
       <div v-if="mErr" class="al al-d">{{mErr}}</div>
+      <div v-if="nInv.editId" class="al al-w edit-note" style="margin-bottom:10px;font-size:12px">
+        Editing a saved {{nInv.type==='proforma'?'proforma':'bill'}}. Items, quantities, prices, taxes, discount and details can change{{nInv.type==='invoice'?'; stock, the books and the customer\'s balance follow':''}}.
+        The customer, date and number stay the same.<span v-if="nInv.type==='invoice'"> Payments stay as they are{{n(nInv.editPaid)>0?' ('+f(nInv.editPaid)+' paid)':''}}: record or undo them from the bill.</span>
+      </div>
       <!-- Document Type Selector -->
-      <div class="fl" style="margin-bottom:10px">
+      <div v-if="!nInv.editId" class="fl" style="margin-bottom:10px">
         <label>Document Type</label>
         <div style="display:flex;gap:8px">
           <button @click="nInv.type='proforma'" class="btn btn-sm" :class="nInv.type==='proforma'?'btn-p':'btn-o'">📝 Proforma</button>
@@ -3213,18 +3219,18 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <!-- Invoice Type + Number Preview -->
       <div class="fr" style="margin-bottom:10px">
         <div class="fl"><label>Invoice Type <span style="font-size:10px;color:var(--tx3)">(sets auto number)</span></label>
-          <select v-model="nInv.invoiceType" @change="onInvTypeChange" class="fc">
+          <select v-model="nInv.invoiceType" @change="onInvTypeChange" class="fc" :disabled="!!nInv.editId">
             <option value="">— Standard (INV-XXXX) —</option>
             <option v-for="t in invTypes" :key="t._id" :value="t._id">{{t.name}}</option>
           </select>
         </div>
-        <div class="fl"><label>Invoice No. (preview)</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc);font-size:13px">{{invNoPreview||'Auto on save'}}</div></div>
+        <div class="fl"><label>{{nInv.editId?'Number':'Invoice No. (preview)'}}</label><div class="fc" style="background:var(--sur2);font-family:var(--fm);color:var(--acc);font-size:13px">{{invNoPreview||'Auto on save'}}</div></div>
       </div>
       <!-- Header Row -->
       <div class="fr fr4" style="margin-bottom:10px">
-        <div class="fl"><label>Customer</label><select v-model="nInv.customer" @change="onCustChange" class="fc"><option value="">Walk-in Customer</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select>
+        <div class="fl"><label>Customer</label><select v-model="nInv.customer" @change="onCustChange" class="fc" :disabled="!!nInv.editId"><option value="">Walk-in Customer</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select>
           <input v-if="!nInv.customer" v-model="nInv.customerName" class="fc" style="margin-top:5px" placeholder="Walk-in Customer — type a name for this bill" title="Name on this bill only (no customer account is made)" @focus="nInv.customerName==='Walk-in Customer'&&(nInv.customerName='')" @blur="!String(nInv.customerName||'').trim()&&(nInv.customerName='Walk-in Customer')"/></div>
-        <div class="fl"><label>Date</label><input v-model="nInv.date" type="date" class="fc" @change="previewInvNo"/></div>
+        <div class="fl"><label>Date</label><input v-model="nInv.date" type="date" class="fc" @change="previewInvNo" :disabled="!!nInv.editId"/></div>
         <div class="fl"><label>Due Date</label><input v-model="nInv.dueDate" type="date" class="fc"/></div>
         <div class="fl"><label>Tax Mode</label><select v-model="nInv.taxInclusive" @change="calcInv" class="fc"><option :value="false">Tax Exclusive</option><option :value="true">Tax Inclusive</option></select></div>
       </div>
@@ -3302,7 +3308,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <tr v-for="(item,i) in nInv.items" :key="i">
             <td style="min-width:150px"><input v-model="item.productName" class="fc" placeholder="Item name"/></td>
             <td style="width:70px"><input v-model="item.qty" type="number" min="0" step="0.001" class="fc" @input="calcInv()" @blur="item.qty=+item.qty||0"/>
-              <div v-if="nInv.type==='invoice'&&lineStockWarning(item)" style="font-size:10px;color:var(--red);margin-top:2px">⚠ {{lineStockWarning(item)}}</div>
+              <div v-if="nInv.type==='invoice'&&!item._id&&lineStockWarning(item)" style="font-size:10px;color:var(--red);margin-top:2px">⚠ {{lineStockWarning(item)}}</div>
               <div v-if="nInv.type==='invoice'&&nInv.delivery==='some'&&item.trackStock!==false" style="margin-top:3px"><div style="font-size:9px;color:var(--tx3)">deliver now</div><input v-model="item.deliverNowQty" type="number" min="0" :max="item.qty" step="0.001" class="fc" style="padding:2px 5px;font-size:11px" :placeholder="'all '+n(item.qty)" @blur="item.deliverNowQty=(item.deliverNowQty===''||item.deliverNowQty==null)?item.deliverNowQty:Math.min(Math.max(n(item.deliverNowQty),0),n(item.qty))"/></div>
             </td>
             <td style="width:100px">
@@ -3329,7 +3335,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         </tbody>
       </table>
       <!-- Delivery: handed over now, later (shows in Undelivered), or part now -->
-      <div v-if="nInv.type==='invoice'&&nInv.items.length" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+      <div v-if="nInv.editId&&nInv.type==='invoice'" style="font-size:11px;color:var(--tx3);margin-top:8px">Goods: lines already handed over stay handed over (a changed quantity moves stock by the difference); new lines are handed over now{{nInv.items.every(i=>!i._id||i.trackStock===false||!n(i.deliveredQty))?' only if something on the bill already was':''}}.</div>
+      <div v-if="nInv.type==='invoice'&&nInv.items.length&&!nInv.editId" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
         <span style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3)">Goods</span>
         <button type="button" class="btn btn-sm" :class="nInv.delivery==='all'?'btn-p':'btn-o'" @click="setInvDelivery('all')">✅ Delivered now</button>
         <button type="button" class="btn btn-sm" :class="nInv.delivery==='none'?'btn-p':'btn-o'" @click="setInvDelivery('none')">🚚 Deliver later</button>
@@ -3339,7 +3346,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <!-- Totals + Payment -->
       <div style="display:grid;grid-template-columns:1fr 280px;gap:16px;margin-top:14px">
         <div>
-          <div class="fr" style="margin-bottom:10px">
+          <div v-if="!nInv.editId" class="fr" style="margin-bottom:10px">
             <div class="fl"><label>{{(nInv.extraPays||[]).length?'Payment 1 amount':'Payment Received'}}</label><input v-model="invPay1" type="number" step="0.01" class="fc"/></div>
             <div class="fl"><label>Payment Mode</label><select v-model="nInv.paymentMode" class="fc"><option value="cash">Cash</option><option value="bank">Bank Transfer</option><option value="cheque">Cheque</option></select></div>
           </div>
@@ -3353,7 +3360,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <div class="fl"><label>Discount</label><input v-model="nInv.discount" @input="calcInv()" @blur="nInv.discount=+nInv.discount||0" type="number" step="0.01" class="fc" placeholder="0"/></div>
           </div>
           <!-- More payment parts: other cheques / transfers / cash -->
-          <template v-if="nInv.type==='invoice'">
+          <template v-if="nInv.type==='invoice'&&!nInv.editId">
             <div v-for="(x,xi) in (nInv.extraPays||[])" :key="xi">
             <div class="pay-part" style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;margin-top:6px;padding:8px;border:1px solid var(--brd2);border-radius:var(--r)">
               <div class="fl" style="flex:0 0 130px"><label>Payment {{xi+2}}</label><select v-model="x.paymentMode" class="fc" @change="pmSetMode(x,x.paymentMode)"><option value="cheque">Cheque</option><option value="bank">Bank transfer</option><option value="cash">Cash</option></select></div>
@@ -3401,6 +3408,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             </div>
           </template>
           <div class="tr tot" style="display:flex;justify-content:space-between"><span>TOTAL</span><span class="mn ca">{{f(nInv.total)}}</span></div>
+          <div v-if="nInv.editId&&Math.abs(n(nInv.total)-n(nInv.editTotal))>0.004" class="edit-was" style="font-size:11px;color:var(--tx3);text-align:right;margin-top:-2px">was {{f(nInv.editTotal)}} ({{n(nInv.total)>n(nInv.editTotal)?'+':'−'}}{{f(Math.abs(n(nInv.total)-n(nInv.editTotal)))}})</div>
+          <div v-if="nInv.editId&&nInv.type==='invoice'&&n(nInv.total)<n(nInv.editPaid)-0.004" class="al al-d" style="font-size:11px;padding:5px 8px;margin-top:4px">{{f(nInv.editPaid)}} is already paid: the total can't go below it. Undo a payment first.</div>
           <div v-if="nInv.businessTaxAmount" style="margin-top:5px;padding:5px 8px;background:rgba(139,145,168,.08);border-radius:4px;border:1px dashed var(--brd2)">
             <div style="font-size:10px;color:var(--tx3);font-family:var(--fm);text-transform:uppercase;letter-spacing:1px;margin-bottom:2px">Your IRD liability (not in total)</div>
             <div v-for="tl in nInv.taxBreakdown.filter(t=>t.businessTax)" :key="tl.taxCode" style="display:flex;justify-content:space-between;font-size:12px">
@@ -3409,14 +3418,14 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           </div>
           <div class="tr" style="margin-top:5px;display:flex;justify-content:space-between"><span>Paid</span><span class="mn cg">{{f(Math.min(n(nInv.paid),n(nInv.total)))}}</span></div>
           <div class="tr" style="display:flex;justify-content:space-between"><span class="cr">Balance Due</span><span class="mn cr">{{f(Math.max(0,n(nInv.balance)))}}</span></div>
-          <div v-if="nInv.type==='invoice'&&invOverpaid>0" class="tr" style="display:flex;justify-content:space-between;color:var(--org)" title="Not on the invoice: when you save, you say what it is for"><span>Paid over the bill</span><span class="mn">{{f(invOverpaid)}}</span></div>
+          <div v-if="nInv.type==='invoice'&&invOverpaid>0&&!nInv.editId" class="tr" style="display:flex;justify-content:space-between;color:var(--org)" title="Not on the invoice: when you save, you say what it is for"><span>Paid over the bill</span><span class="mn">{{f(invOverpaid)}}</span></div>
         </div>
       </div>
     </div>
     <div class="mf">
       <button class="btn btn-o" @click="mInv=false">Cancel</button>
       <button class="btn btn-b" @click="showLivePreview=true;printInv={...nInv};printTpl='tax_lk';mPrintInv=true" title="Open live preview of this invoice">🔍 Preview</button>
-      <button class="btn btn-p" @click="saveInv" :disabled="saving||!nInv.items.length">{{saving?'Saving...':(nInv.type==='proforma'?'Create Proforma':'Create Invoice')}}</button>
+      <button class="btn btn-p" @click="saveInv" :disabled="saving||!nInv.items.length">{{saving?'Saving...':nInv.editId?'Save changes':(nInv.type==='proforma'?'Create Proforma':'Create Invoice')}}</button>
     </div>
   </div>
 </div>
@@ -4203,9 +4212,17 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <span v-if="p.chequeStatus&&p.chequeStatus!=='pending'" class="badge bpend" style="font-size:9px;margin-left:4px">{{p.chequeStatus}}</span>
           <span v-for="a in (p.also||[])" :key="a" style="display:block;font-size:11px;color:var(--tx3)">+ {{a}}</span></span>
         <span class="mn" style="color:var(--grn)">{{f(p.amount)}}</span>
-        <button v-if="p.kind==='invoice'&&p.undoable&&perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="undoInvPay(p)" title="Undo this payment (a wrong entry)">↩ Undo</button>
+        <button v-if="p.kind==='invoice'&&p.undoable&&perm('undoPayments')" class="btn btn-d btn-sm" @click="undoInvPay(p)" title="Undo this payment (a wrong entry)">↩ Undo</button>
         <span v-else-if="p.kind==='invoice'&&!p.undoable" style="font-size:11px;color:var(--tx3)">reverse on Cheques</span>
         <span v-else-if="p.where" style="font-size:11px;color:var(--tx3)">undo in {{p.where}}</span>
+      </div>
+    </div>
+    <!-- Changes made after the bill was saved -->
+    <div v-if="(invDet.edits||[]).length" class="inv-edits" style="margin-bottom:12px;border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:6px">Edited</div>
+      <div v-for="(e,ei) in invDet.edits.slice().reverse()" :key="ei" style="font-size:12px;padding:3px 0;border-top:1px solid var(--brd)" :style="ei?'':'border-top:none'">
+        <div><span class="mn cm" style="font-size:11px">{{fd(e.at)}} {{new Date(e.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}}</span> · {{e.by||'—'}} · total {{f(e.oldTotal)}} → <b>{{f(e.newTotal)}}</b></div>
+        <div style="color:var(--tx3)">{{(e.changes||[]).join(' · ')}}</div>
       </div>
     </div>
     <!-- Delivery notes: one per delivery -->
@@ -4241,6 +4258,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
   </div>
   <div class="mf">
     <button class="btn btn-o" @click="mInvDetail=false">Close</button>
+    <button v-if="canEditInv(invDet)" class="btn btn-o" @click="openEditInv(invDet)">✏️ Edit bill</button>
     <button v-if="invDet.type!=='invoice'&&!invDet.converted" class="btn btn-p" @click="convertToInvoice(invDet)" :disabled="converting">{{converting?'Converting...':'Confirm → Invoice'}}</button>
     <button v-if="invDet.type==='invoice'&&invDet.overallDeliveryStatus!=='fully_delivered'" class="btn btn-p" @click="openDeliveryModal(invDet)">Record Delivery</button>
   </div>
@@ -4710,8 +4728,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td style="text-align:right;font-family:var(--fm);font-weight:600">{{f(e.runningBalance)}}</td>
             <td style="width:70px">
               <div v-if="e.sourceType==='journal'||e.sourceType==='manual'" class="fx g4">
-                <button class="btn btn-o btn-sm" @click="editLedgerEntry(e)" style="padding:1px 5px;font-size:10px">Edit</button>
-                <button class="btn btn-d btn-sm" @click="delLedgerEntry(e._id)" style="padding:1px 5px;font-size:10px">Del</button>
+                <button v-if="perm('canEditPastEntries')" class="btn btn-o btn-sm" @click="editLedgerEntry(e)" style="padding:1px 5px;font-size:10px">Edit</button>
+                <button v-if="perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="delLedgerEntry(e._id)" style="padding:1px 5px;font-size:10px">Del</button>
               </div>
             </td>
           </tr>

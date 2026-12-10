@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const StoreLocation = require('../models/StoreLocation');
 const Product       = require('../models/Product');
 const { requireAuth } = require('../middleware/auth');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 router.get('/', requireAuth, async (req, res) => {
   try { res.json(await StoreLocation.find({ active: true }).sort({ name: 1 })); }
@@ -19,7 +20,7 @@ router.put('/:id', requireAuth, async (req, res) => {
   catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-router.delete('/:id', requireAuth, async (req, res) => {
+router.delete('/:id', requireAuth, sw('deleteMasterData'), async (req, res) => {
   try { await StoreLocation.findByIdAndUpdate(req.params.id, { active: false }); res.json({ message: 'Deactivated' }); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });

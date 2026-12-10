@@ -4,6 +4,7 @@ const Product       = require('../models/Product');
 const StoreLocation = require('../models/StoreLocation');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const escapeRegex = require('../utils/escapeRegex');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // A deleted (inactive) product gives up its SKU so a new product can use it
 async function releaseSku(sku, exceptId) {
@@ -202,7 +203,7 @@ router.patch('/:id/stock', requireAuth, async (req, res) => {
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-router.delete('/:id', requireAuth, requirePermission('inventory'), async (req, res) => {
+router.delete('/:id', requireAuth, requirePermission('inventory'), sw('deleteMasterData'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     // Kept (not erased) because invoices and purchases point to it; hidden everywhere, and its SKU is freed

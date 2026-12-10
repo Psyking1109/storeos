@@ -11,6 +11,7 @@ const Cheque = require('../models/Cheque');
 const BankStatementLine = require('../models/BankStatementLine');
 const escapeRegex = require('../utils/escapeRegex');
 const { postJournal, deleteJournal } = require('../utils/journal');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 // ── BANK ACCOUNTS ──────────────────────────────────────────────
 
@@ -146,7 +147,7 @@ router.put('/accounts/:id', async (req, res) => {
 
 // Delete an account. Never used (nothing but its opening balance): removed, with its opening entry.
 // Used: closed (hidden, history kept for the books) once its balance is zero and no cheque is still open on it.
-router.delete('/accounts/:id', async (req, res) => {
+router.delete('/accounts/:id', sw('deleteMasterData'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const acc = await BankAccount.findById(req.params.id);
@@ -295,7 +296,7 @@ router.post('/transactions', async (req, res) => {
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-router.delete('/transactions/:id', async (req, res) => {
+router.delete('/transactions/:id', sw('canDeleteRecords'), async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
     const tx = await BankTx.findById(req.params.id);

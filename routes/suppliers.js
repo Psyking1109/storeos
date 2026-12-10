@@ -4,6 +4,7 @@ const Supplier = require('../models/Supplier');
 const Purchase = require('../models/Purchase');
 const { supplierStatement } = require('../utils/statement');
 const escapeRegex = require('../utils/escapeRegex');
+const { requireSwitch: sw } = require('../middleware/auth');
 
 router.get('/', async (req, res) => {
   try {
@@ -128,7 +129,7 @@ router.put('/:id', async (req, res) => {
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', sw('deleteMasterData'), async (req, res) => {
   try { await Supplier.findByIdAndUpdate(req.params.id, { active: false }); res.json({ message: 'Deactivated' }); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
