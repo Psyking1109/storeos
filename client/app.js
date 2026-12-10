@@ -1360,7 +1360,6 @@ function openNewInv(docType){nInv.value=fInv();if(docType)nInv.value.type=docTyp
 // Paid in several parts (more cheques / transfers / cash): "Payment Received" is the total; the first part
 // (Payment Mode above) is what is left after the extra parts
 const newPayPart=mode=>({paymentMode:mode||'cheque',cashAccount:'',bankAccount:'',chequeNo:'',chequeDate:'',chequeBank:'',chequeDrawer:'',amount:''});
-function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];nInv.value.extraPays.push(newPayPart('cheque'));}
 const invFirstPart=computed(()=>Math.round((n(nInv.value.paid)-(nInv.value.extraPays||[]).reduce((s,x)=>s+n(x.amount),0))*100)/100);
 // Goods on the bill: all handed over now, all later (Undelivered), or part now (per line)
 // (Part now: a line left empty is handed over in full)
@@ -1509,10 +1508,10 @@ async function saveInv(ov){if(!nInv.value.items.length){mErr.value='Add at least
   if(ov&&ov.type)ov=null;   // called from a click (the event), not from the popup
   const extras=nInv.value.type==='invoice'?(nInv.value.extraPays||[]):[];
   if(extras.length){
-    if(!(invFirstPart.value>0)){mErr.value='The first payment ('+nInv.value.paymentMode+') must be more than 0: Payment Received is the total of all parts';return;}
-    for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of payment part '+(i+2);return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){mErr.value='Part '+(i+2)+': '+pe;return;}}
+    if(!(invFirstPart.value>0)){mErr.value='Enter the amount of payment 1';return;}
+    for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of payment '+(i+2);return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){mErr.value='Payment '+(i+2)+': '+pe;return;}}
   }
-  if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=(extras.length?'Part 1: ':'')+pe;return;}}
+  if(nInv.value.type!=='proforma'&&+nInv.value.paid>0){const pe=payAccountErr(nInv.value.paymentMode,nInv.value.cashAccount,nInv.value.bankAccount,nInv.value.chequeNo,'in');if(pe){mErr.value=(extras.length?'Payment 1: ':'')+pe;return;}}
   if(nInv.value.type==='invoice'&&invOverpaid.value>0&&!ov){
     // the extra must come out of cash / transfer parts (a cheque can't be split)
     const all=[{paymentMode:nInv.value.paymentMode,amount:extras.length?invFirstPart.value:n(nInv.value.paid)},...extras];
@@ -1682,7 +1681,6 @@ const pmChange=computed(()=>r2(n(pmF.value.amount)-pmApplied.value));
 const pmRefTotal=computed(()=>r2(pmRefRows.value.filter(r=>r.on).reduce((s,r)=>s+n(r.pay),0)));
 function pmAccErr(m,what){if(m.paymentMode==='cheque'&&!String(m.chequeNo||'').trim())return 'Enter the cheque number';if(m.paymentMode==='cash'&&!m.cashAccount)return 'Select the cash account for '+what;if(m.paymentMode==='bank'&&!m.bankAccount)return 'Select the bank account for '+what;return '';}
 // Several parts at once: "Amount received" is the total; the first part (Paid by) is what's left after the others
-function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];pmF.value.extra.push(newPayPart('cheque'));}
 const pmFirstPart=computed(()=>Math.round((n(pmF.value.amount)-((pmF.value&&pmF.value.extra)||[]).reduce((s,x)=>s+n(x.amount),0))*100)/100);
 // every part a cheque: the extra can only be kept as advance
 const pmAllCheque=computed(()=>pmF.value.paymentMode==='cheque'&&((pmF.value.extra)||[]).every(x=>x.paymentMode==='cheque'));
@@ -1692,10 +1690,10 @@ async function savePmReceive(){
   if(adv&&!pmApplied.value){mErr.value='Tick the bills to pay from the advance';return;}
   if(pmChange.value<-0.004){mErr.value='The bills ticked ('+f(pmApplied.value)+') are more than the amount '+(adv?'of advance used':'received')+' ('+f(p.amount)+')';return;}
   const extras=adv?[]:(p.extra||[]);
-  let er=adv?'':pmAccErr(p,'the payment');if(er){mErr.value=(extras.length?'Part 1: ':'')+er;return;}
+  let er=adv?'':pmAccErr(p,'the payment');if(er){mErr.value=(extras.length?'Payment 1: ':'')+er;return;}
   if(extras.length){
-    if(!(pmFirstPart.value>0)){mErr.value='The first part must be more than 0: Amount received is the total of all parts';return;}
-    for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of part '+(i+2);return;}er=pmAccErr(x,'part '+(i+2));if(er){mErr.value='Part '+(i+2)+': '+er;return;}}
+    if(!(pmFirstPart.value>0)){mErr.value='Enter the amount of payment 1';return;}
+    for(const [i,x] of extras.entries()){if(!(n(x.amount)>0)){mErr.value='Enter the amount of payment '+(i+2);return;}er=pmAccErr(x,'payment '+(i+2));if(er){mErr.value='Payment '+(i+2)+': '+er;return;}}
   }
   const extra=!adv&&pmChange.value>0.004;
   if(extra&&p.leftover==='change'){er=pmAccErr(p.change,'the change');if(er){mErr.value=er;return;}}
@@ -1824,9 +1822,9 @@ async function savePay(ov){if(!(+payAmt.value>0)){alert('Enter the amount');retu
     }
   }
   if(payDoc.value&&payDoc.value.invoiceNo&&payExtra.value.length){
-    if(!(payFirstPart.value>0)){alert('Part 1 must be more than 0: Amount is the total of all parts');return;}
-    const pe1=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,'in');if(pe1){alert('Part 1: '+pe1);return;}
-    for(const [i,x] of payExtra.value.entries()){if(!(n(x.amount)>0)){alert('Enter the amount of part '+(i+2));return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){alert('Part '+(i+2)+': '+pe);return;}}
+    if(!(payFirstPart.value>0)){alert('Enter the amount of payment 1');return;}
+    const pe1=payAccountErr(payMode.value,payCashAcc.value,payBankAcc.value,payChqNo.value,'in');if(pe1){alert('Payment 1: '+pe1);return;}
+    for(const [i,x] of payExtra.value.entries()){if(!(n(x.amount)>0)){alert('Enter the amount of payment '+(i+2));return;}const pe=payAccountErr(x.paymentMode,x.cashAccount,x.bankAccount,x.chequeNo,'in');if(pe){alert('Payment '+(i+2)+': '+pe);return;}}
     const r2x=v=>Math.round(n(v)*100)/100,part=x=>({paymentMode:x.paymentMode,cashAccount:x.paymentMode==='cash'?x.cashAccount:undefined,bankAccount:x.paymentMode==='bank'?x.bankAccount:undefined,
       chequeNo:x.paymentMode==='cheque'?x.chequeNo:undefined,chequeDate:x.paymentMode==='cheque'?(x.chequeDate||undefined):undefined,chequeBank:x.paymentMode==='cheque'?x.chequeBank:undefined,chequeDrawer:x.paymentMode==='cheque'?x.chequeDrawer:undefined});
     const payments=[{...part({paymentMode:payMode.value,cashAccount:payCashAcc.value,bankAccount:payBankAcc.value,chequeNo:payChqNo.value,chequeDate:payChqDate.value,chequeBank:payChqBank.value,chequeDrawer:payChqDrawer.value}),amount:payFirstPart.value},
@@ -2588,7 +2586,29 @@ function openReconForAccount(acc){
 }
 
 onMounted(()=>{if(tok.value){refreshMe().then(()=>{if(perm('dashboard'))loadDash();});loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadBrands();loadCoSettings();}});
-return{tok,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
+// ── Payments in several parts: each row has its own amount; the total received is their sum ──
+// The saved data is unchanged (a total + the extra parts; part 1 = total - extras). Row 1's box edits
+// part 1; editing / adding / removing another part moves the total by the same amount, so row 1 stays put.
+function payRows(getTotal,setTotal,getExtras,onChange){
+  const sumX=a=>(a||[]).reduce((t,x)=>t+n(x.amount),0);
+  const first=computed({get:()=>Math.round((n(getTotal())-sumX(getExtras()))*100)/100,
+    set:v=>{setTotal(v===''&&!sumX(getExtras())?'':Math.round((n(v)+sumX(getExtras()))*100)/100);onChange&&onChange();}});
+  watch(()=>{const a=getExtras();return [a,sumX(a)];},(nv,ov)=>{
+    const [a,sv]=nv,[oa,os]=ov||[];
+    if(a!==oa&&os>0.004)return;          // a fresh window: the parts were cleared, not edited
+    if(Math.abs(sv-(os||0))<0.0001)return;
+    setTotal(Math.round((n(getTotal())+sv-(os||0))*100)/100);onChange&&onChange();});
+  return first;
+}
+const invPay1=payRows(()=>nInv.value.paid,v=>{nInv.value.paid=v;},()=>nInv.value.extraPays,()=>calcInv());
+const payPay1=payRows(()=>payAmt.value,v=>{payAmt.value=v;},()=>payExtra.value);
+const pmPay1=payRows(()=>pmF.value.amount,v=>{pmF.value.amount=v;},()=>pmF.value&&pmF.value.extra,()=>pmAmountInput());
+// A new row starts with what is still owed (if anything)
+function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];const x=newPayPart('cheque');const left=Math.round((n(nInv.value.total)-n(nInv.value.paid))*100)/100;if(left>0.004)x.amount=left;nInv.value.extraPays.push(x);}
+function addPayPart(){const x=newPayPart('cheque');const left=Math.round((n(payDoc.value&&payDoc.value.balance)-n(payAmt.value))*100)/100;if(left>0.004)x.amount=left;payExtra.value.push(x);}
+function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];const x=newPayPart('cheque');const left=Math.round((pmRows.value.reduce((t,r)=>t+n(r.open),0)-n(pmF.value.amount))*100)/100;if(left>0.004&&pmRows.value.length)x.amount=left;pmF.value.extra.push(x);}
+
+return{tok,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,
