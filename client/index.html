@@ -549,7 +549,11 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         </tr>
         <tr v-if="!invs.length"><td colspan="12" class="emp"><div class="eic">{{pg==='pro'?'📝':pg==='undel'?'🚚':'📋'}}</div><div>{{invFiltered?'No bills match these filters':pg==='pro'?'No proformas':pg==='undel'?'No undelivered invoices':'No invoices'}}</div></td></tr>
       </tbody>
-    </table></div></div>
+    </table></div>
+    <div v-if="invs.length&&(invMore||invTotals.count>invs.length)" style="display:flex;align-items:center;justify-content:center;gap:12px;padding:12px;font-size:12px;color:var(--tx2);border-top:1px solid var(--brd)">
+      <span>Showing the newest {{invs.length}} of {{invTotals.count}}</span>
+      <button class="btn btn-o btn-sm" @click="loadInvs(true)" :disabled="invLoadingMore">{{invLoadingMore?'Loading…':'Show more'}}</button>
+    </div></div>
   </div>
 </template>
 

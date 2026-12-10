@@ -212,6 +212,7 @@ async function stampTaxFlags(items) {
     const t = map[tl.taxCode]; if (!t) continue;
     tl.businessTax = t.businessTax;
   }
+  return map;
 }
 
 async function stampTrackStock(items) {
@@ -270,12 +271,31 @@ router.get('/', listPermission, async (req, res) => {
       q.type = { $ne: 'credit_note' };
     }
     if (converted !== undefined) q.converted = converted === 'true';
-    let docs = await Invoice.find(q).sort({ date:-1, createdAt:-1 });
-    if (undelivered === 'true' || delivery === 'undelivered') {
-      docs = docs.filter(d => ['partial','not_delivered'].includes(d.overallDeliveryStatus()));
-    } else if (delivery === 'delivered') {
-      docs = docs.filter(d => d.overallDeliveryStatus() === 'fully_delivered');
+    const byDelivery = undelivered === 'true' || delivery === 'undelivered' ? s => ['partial','not_delivered'].includes(s)
+      : delivery === 'delivered' ? s => s === 'fully_delivered' : null;
+    const sort = { date:-1, createdAt:-1, _id:-1 };
+    // ?page=N&limit=M (the Invoices page): one page of bills plus totals over every matching bill.
+    // Without it, every matching bill (other screens that pick from a list).
+    const limit = Math.min(Math.max(parseInt(req.query.limit) || 0, 0), 500);
+    if (limit && req.query.page) {
+      const page = Math.max(parseInt(req.query.page) || 1, 1), skip = (page - 1) * limit;
+      let rows, matching;
+      if (byDelivery) {
+        // delivery status is worked out from the lines, so filter in JS (only the Undelivered views)
+        const all = (await Invoice.find(q).sort(sort)).filter(d => byDelivery(d.overallDeliveryStatus()));
+        matching = all; rows = all.slice(skip, skip + limit);
+      } else {
+        [matching, rows] = await Promise.all([
+          Invoice.find(q).select('total paid balance taxAmount').lean(),
+          Invoice.find(q).sort(sort).skip(skip).limit(limit)
+        ]);
+      }
+      const totals = { count: matching.length, total: 0, paid: 0, balance: 0, tax: 0 };
+      for (const d of matching) { totals.total += d.total || 0; totals.paid += d.paid || 0; totals.balance += d.balance || 0; totals.tax += d.taxAmount || 0; }
+      return res.json({ rows, totals, page, more: skip + rows.length < matching.length });
     }
+    let docs = await Invoice.find(q).sort(sort);
+    if (byDelivery) docs = docs.filter(d => byDelivery(d.overallDeliveryStatus()));
     res.json(docs);
   } catch(err) { res.status(500).json({ error:err.message }); }
 });
@@ -326,7 +346,7 @@ router.post('/', createPermission, async (req, res) => {
     delete data.payments;
 
     await stampTrackStock(data.items);
-    await stampTaxFlags(data.items);
+    const taxMap = await stampTaxFlags(data.items);
 
     // Calculate taxes/totals (same for all three document types — a quote still needs a price)
     const { subtotal, totalTax, businessTaxTotal, breakdown } = calcTaxes(data.items || [], data.taxInclusive);
@@ -409,8 +429,9 @@ router.post('/', createPermission, async (req, res) => {
       if (!item.product || item.trackStock === false) continue;
       const deliverNowQty = item.deliveredQty || 0;
       if (deliverNowQty <= 0) continue; // nothing physically left the store yet
-      const prod = await Product.findById(item.product);
-      if (!prod) continue;
+      // only a loose sale needs the product's current stock; a full-unit sale is one update
+      const prod = item.looseMode ? await Product.findById(item.product) : null;
+      if (item.looseMode && !prod) continue;
 
       if (item.looseMode && prod.allowLoose && prod.looseConversion > 0) {
         // LOOSE SALE: qty is in loose units (e.g. kg)
@@ -455,7 +476,7 @@ router.post('/', createPermission, async (req, res) => {
     }
 
     // Ledger: raise the invoice, then receive any payment made at the counter
-    await Ledger.insertMany(invoiceRaiseEntries(invoice, breakdown, `Invoice ${invoice.invoiceNo}`, await loadTaxMap()));
+    await Ledger.insertMany(invoiceRaiseEntries(invoice, breakdown, `Invoice ${invoice.invoiceNo}`, taxMap));
     if (payParts) {
       // each part on its own: each cheque is its own Cheque (a bounced one takes back only its part)
       for (const p of payParts) await receivePayment(invoice, { ...p, drawer: p.chequeDrawer, date: data.date });

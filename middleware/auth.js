@@ -42,8 +42,22 @@ function hasCustomPermissions(perms) {
   return Object.values(obj).some(v => v !== undefined && v !== null);
 }
 
+// The signed-in user, kept for a few seconds so a busy screen doesn't ask the database on every
+// request. Any change to a user (save / delete, see models/User.js) clears it at once.
+const USER_TTL = 20000;
+const userCache = new Map();
+async function cachedUser(id) {
+  const hit = userCache.get(String(id));
+  if (hit && Date.now() - hit.at < USER_TTL) return hit.user;
+  const user = await User.findById(id).select('-password');
+  if (user) userCache.set(String(id), { user, at: Date.now() }); else userCache.delete(String(id));
+  return user;
+}
+User.clearAuthCache = () => userCache.clear();
+
 // Verify token and attach user to request
 async function requireAuth(req, res, next) {
+  if (req.user) return next();   // already checked earlier on this request (server.js and the route both guard)
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required' });
@@ -51,7 +65,7 @@ async function requireAuth(req, res, next) {
   try {
     const token = header.split(' ')[1];
     const decoded = jwt.verify(token, JWT_SECRET);
-    const user = await User.findById(decoded.id).select('-password');
+    const user = await cachedUser(decoded.id);
     if (!user || !user.active) return res.status(401).json({ error: 'Invalid or expired session' });
     req.user = user;
     next();

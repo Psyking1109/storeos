@@ -919,18 +919,36 @@ async function loadAllTxRates(){try{allTxRates.value=await api('GET','/tax/all')
 const invF=ref({type:'',search:'',from:'',to:'',delivery:''});
 let _invSrchTimer=null;
 function invSearchInput(){clearTimeout(_invSrchTimer);_invSrchTimer=setTimeout(loadInvs,300);}
-async function loadInvs(){
-  try{
-    const q=new URLSearchParams({status:ifilt.value||''});
-    if(docTypeFilt.value==='undelivered')q.set('undelivered','true');else q.set('type',docTypeFilt.value);
-    const F=invF.value;
-    if(F.type)q.set('invoiceType',F.type);
-    if(F.search.trim())q.set('search',F.search.trim());
-    if(F.from)q.set('from',F.from);if(F.to)q.set('to',F.to);
-    if(F.delivery&&docTypeFilt.value==='invoice')q.set('delivery',F.delivery);
-    invs.value=await api('GET','/invoices?'+q.toString());
-  }catch(e){}
+// Invoices / Proformas / Undelivered list: one page at a time (the newest first); totals cover every matching bill
+const INV_PAGE=100;const invPage=ref(1);const invMore=ref(false);const invLoadingMore=ref(false);
+const invTotals=ref({count:0,total:0,paid:0,balance:0,tax:0});
+function invQuery(){
+  const q=new URLSearchParams({status:ifilt.value||''});
+  if(docTypeFilt.value==='undelivered')q.set('undelivered','true');else q.set('type',docTypeFilt.value);
+  const F=invF.value;
+  if(F.type)q.set('invoiceType',F.type);
+  if(F.search.trim())q.set('search',F.search.trim());
+  if(F.from)q.set('from',F.from);if(F.to)q.set('to',F.to);
+  if(F.delivery&&docTypeFilt.value==='invoice')q.set('delivery',F.delivery);
+  return q;
 }
+let _invSeq=0;
+async function loadInvs(more){
+  const seq=++_invSeq;   // a newer filter wins over a slower older answer
+  try{
+    const page=more===true?invPage.value+1:1;
+    const q=invQuery();q.set('page',page);q.set('limit',INV_PAGE);
+    if(more===true)invLoadingMore.value=true;
+    let r=await api('GET','/invoices?'+q.toString());
+    if(seq!==_invSeq)return;
+    if(Array.isArray(r)){const t={count:r.length,total:0,paid:0,balance:0,tax:0};for(const i of r){t.total+=n(i.total);t.paid+=n(i.paid);t.balance+=n(i.balance);t.tax+=n(i.taxAmount);}r={rows:r,totals:t,more:false};}   // an older server: the whole list
+    invs.value=page>1?[...invs.value,...r.rows.filter(x=>!invs.value.some(y=>y._id===x._id))]:r.rows;
+    invPage.value=page;invMore.value=!!r.more;invTotals.value=r.totals;
+  }catch(e){}
+  invLoadingMore.value=false;
+}
+// Print / CSV take every matching bill, not just the pages on screen
+async function allInvsForStatement(){return invMore.value?await api('GET','/invoices?'+invQuery().toString()):invs.value;}
 function clearInvFilters(){invF.value={type:'',search:'',from:'',to:'',delivery:''};invPeriod.value='';ifilt.value='';loadInvs();}
 // Bill date: quick periods (week starts Monday) or pick From / To
 const invPeriod=ref('');
@@ -946,9 +964,6 @@ function setInvPeriod(){
   invF.value.from=fr;invF.value.to=to;loadInvs();
 }
 const invFiltered=computed(()=>{const F=invF.value;return !!(F.type||F.search.trim()||F.from||F.to||F.delivery||ifilt.value);});
-// Totals of the bills listed (returns count against the total)
-const invTotals=computed(()=>{const t={count:0,total:0,paid:0,balance:0,tax:0};
-  for(const i of invs.value||[]){t.count++;t.total+=n(i.total);t.paid+=n(i.paid);t.balance+=n(i.balance);t.tax+=n(i.taxAmount);}return t;});
 const delivLabel=s=>({fully_delivered:'Delivered',partial:'Part delivered',not_delivered:'Not delivered'}[s]||'');
 const delivClass=s=>({fully_delivered:'bpaid',partial:'bpart',not_delivered:'bover'}[s]||'bdrft');
 function invFilterTitle(){
@@ -957,17 +972,19 @@ function invFilterTitle(){
   return {t,range};
 }
 // Statement of the bills listed: bill no, date, customer, total, paid, balance, delivery
-function printInvStatement(){
+async function printInvStatement(){
   const {t,range}=invFilterTitle();const T=invTotals.value;
-  const rows=(invs.value||[]).map(i=>'<tr><td style="'+PR_TD+'">'+tbEsc(i.invoiceNo)+'</td><td style="'+PR_TD+'">'+tbEsc(fd(i.date))+'</td><td style="'+PR_TD+'">'+tbEsc(i.customerName||'')+'</td><td style="'+PR_TD+'">'+tbEsc(i.invoiceTypeName||'Standard')+'</td><td style="'+PR_TDR+'">'+f(i.total)+'</td><td style="'+PR_TDR+'">'+f(i.paid)+'</td><td style="'+PR_TDR+'">'+f(i.balance)+'</td><td style="'+PR_TD+'">'+tbEsc(delivLabel(i.overallDeliveryStatus))+'</td></tr>').join('');
+  let list;try{list=await allInvsForStatement();}catch(e){alert(e.message);return;}
+  const rows=(list||[]).map(i=>'<tr><td style="'+PR_TD+'">'+tbEsc(i.invoiceNo)+'</td><td style="'+PR_TD+'">'+tbEsc(fd(i.date))+'</td><td style="'+PR_TD+'">'+tbEsc(i.customerName||'')+'</td><td style="'+PR_TD+'">'+tbEsc(i.invoiceTypeName||'Standard')+'</td><td style="'+PR_TDR+'">'+f(i.total)+'</td><td style="'+PR_TDR+'">'+f(i.paid)+'</td><td style="'+PR_TDR+'">'+f(i.balance)+'</td><td style="'+PR_TD+'">'+tbEsc(delivLabel(i.overallDeliveryStatus))+'</td></tr>').join('');
   const foot='<tr style="font-weight:700;background:#eef3f2"><td style="'+PR_TD+'" colspan="4">Total — '+T.count+' bill'+(T.count===1?'':'s')+'</td><td style="'+PR_TDR+'">'+f(T.total)+'</td><td style="'+PR_TDR+'">'+f(T.paid)+'</td><td style="'+PR_TDR+'">'+f(T.balance)+'</td><td style="'+PR_TD+'"></td></tr>';
   openPrintWindow('Invoice Statement — '+t,printHeader('Invoice Statement — '+t,range+(invF.value.search?' · "'+invF.value.search+'"':''))+
     '<table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Bill No','Date','Invoiced to','Type',['Total',1],['Paid',1],['Balance',1],'Delivery'])+'<tbody>'+rows+'</tbody><tfoot>'+foot+'</tfoot></table>');
 }
-function downloadInvStatement(){
+async function downloadInvStatement(){
   const {t}=invFilterTitle();
+  let list;try{list=await allInvsForStatement();}catch(e){alert(e.message);return;}
   downloadCsv('invoices-'+t.replace(/\W+/g,'-').toLowerCase()+'.csv',[['Bill No','Date','Invoiced to','Type','Total','Paid','Balance','Delivery'],
-    ...(invs.value||[]).map(i=>[i.invoiceNo,String(i.date||'').slice(0,10),i.customerName||'',i.invoiceTypeName||'Standard',csvNum(i.total),csvNum(i.paid),csvNum(i.balance),delivLabel(i.overallDeliveryStatus)])]);
+    ...(list||[]).map(i=>[i.invoiceNo,String(i.date||'').slice(0,10),i.customerName||'',i.invoiceTypeName||'Standard',csvNum(i.total),csvNum(i.paid),csvNum(i.balance),delivLabel(i.overallDeliveryStatus)])]);
 }
 // Daily Report: a bill under a sales line opens the bill
 async function openRptInvoice(item){if(!item||!item.invoiceId)return;try{openInvDetail(await api('GET','/invoices/'+item.invoiceId));}catch(e){alert(e.message);}}
@@ -2560,7 +2577,7 @@ function openReconForAccount(acc){
 
 onMounted(()=>{if(tok.value){refreshMe().then(()=>{if(perm('dashboard'))loadDash();});loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadBrands();loadCoSettings();}});
 return{tok,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
-pg,saving,mErr,dash,prods,invs,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
+pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,
 txFr,txTo,txYear,txYears,curYear,curMonth,txMonthly,rpt,rptDate,rptTab,

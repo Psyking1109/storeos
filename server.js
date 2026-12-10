@@ -39,6 +39,20 @@ if (fs.existsSync(vuePath)) {
   console.warn('⚠️  Vue not found in node_modules — run: npm install');
 }
 
+// Slow requests: anything over a second is logged with how many database calls it made,
+// so the host's logs show what is slow (e.g. "[slow] POST /api/invoices 2310ms, 31 db calls")
+const { AsyncLocalStorage } = require('async_hooks');
+const reqStore = new AsyncLocalStorage();
+mongoose.set('debug', () => { const s = reqStore.getStore(); if (s) s.db++; });
+app.use('/api', (req, res, next) => {
+  const s = { db: 0, t0: Date.now() };
+  res.on('finish', () => {
+    const ms = Date.now() - s.t0;
+    if (ms > 1000) console.log(`[slow] ${req.method} ${req.originalUrl.split('?')[0]} ${ms}ms, ${s.db} db calls, ${res.statusCode}`);
+  });
+  reqStore.run(s, next);
+});
+
 // MongoDB
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/storeapp';
 mongoose.connect(MONGO_URI)

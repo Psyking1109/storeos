@@ -64,4 +64,10 @@ userSchema.methods.toJSON = function() {
   return obj;
 };
 
+// Signed-in users are cached briefly by middleware/auth.js: any change must reach the next request
+const clearAuth = () => { const U = mongoose.models.User; if (U && U.clearAuthCache) U.clearAuthCache(); };
+userSchema.post('save', clearAuth);
+userSchema.post('deleteOne', { document: true, query: true }, clearAuth);
+userSchema.post(['updateOne', 'updateMany', 'findOneAndUpdate', 'findOneAndDelete', 'deleteMany'], clearAuth);
+
 module.exports = mongoose.model('User', userSchema);
