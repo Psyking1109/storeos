@@ -2587,6 +2587,10 @@ function openReconForAccount(acc){
 }
 
 onMounted(()=>{if(tok.value){refreshMe().then(()=>{if(perm('dashboard'))loadDash();});loadTxRates();loadCas();loadInvTypes();loadLocs();loadSavedCats();loadCats();loadBrands();loadCoSettings();}});
+// Held money left behind by an undone payment / deleted bill: take it back out of the till / bank
+async function removeLeftoverHeld(h){
+  if(!confirm('Remove '+h.heldNo+' ('+f(h.amount)+' held for '+h.purpose+', from '+h.invoiceNo+')?\n\nThe payment it came with is no longer on the bill, so this money is taken back out of '+h.received.map(r=>r.accountName).join(' and ')+'.'))return;
+  try{await api('DELETE','/held-money/'+h._id);loadHelds();loadCas();loadBaccs();}catch(e){alert(e.message);}}
 // ── Payments in several parts: each row has its own amount; the total received is their sum ──
 // The saved data is unchanged (a total + the extra parts; part 1 = total - extras). Row 1's box edits
 // part 1; editing / adding / removing another part moves the total by the same amount, so row 1 stays put.
@@ -2609,7 +2613,7 @@ function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];const 
 function addPayPart(){const x=newPayPart('cheque');const left=Math.round((n(payDoc.value&&payDoc.value.balance)-n(payAmt.value))*100)/100;if(left>0.004)x.amount=left;payExtra.value.push(x);}
 function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];const x=newPayPart('cheque');const left=Math.round((pmRows.value.reduce((t,r)=>t+n(r.open),0)-n(pmF.value.amount))*100)/100;if(left>0.004&&pmRows.value.length)x.amount=left;pmF.value.extra.push(x);}
 
-return{tok,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
+return{tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,

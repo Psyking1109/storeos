@@ -20,6 +20,7 @@ const Counter     = require('../models/Counter');
 const LedgerAccount   = require('../models/LedgerAccount');
 const CustomerReceipt = require('../models/CustomerReceipt');
 const Customer        = require('../models/Customer');
+const Invoice         = require('../models/Invoice');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const EPS = 0.004;
@@ -154,6 +155,30 @@ async function removeExtras(ex) {
   for (const h of ex.held) await removeHeld(h);
 }
 
+// Held money left behind: its bill was deleted, or the payment it came with was undone (before undo took
+// the held money with it). Held money always comes in with a payment on the bill that same day.
+const isPayRow = r => r.debit > 0 && ['cash', 'bank', 'cheque'].includes(r.accountType) && !/^(receipt|bankrcpt):/.test(r.narration || '');
+async function markLeftovers(list) {
+  const fromBills = list.filter(h => h.invoice && !h.bankReceipt);
+  if (!fromBills.length) return new Set();
+  const ids = [...new Set(fromBills.map(h => String(h.invoice)))];
+  const [bills, rows] = await Promise.all([
+    Invoice.find({ _id: { $in: ids } }).select('_id').lean(),
+    Ledger.find({ sourceType: 'invoice', sourceId: { $in: ids }, debit: { $gt: 0 } }).select('sourceId date debit accountType narration').lean()
+  ]);
+  const alive = new Set(bills.map(b => String(b._id)));
+  const paidOn = new Set(rows.filter(isPayRow).map(r => String(r.sourceId) + '|' + dayOf(r.date)));
+  return new Set(fromBills.filter(h => !alive.has(String(h.invoice)) || !paidOn.has(String(h.invoice) + '|' + dayOf(h.date))).map(h => String(h._id)));
+}
+// Remove left-behind held money: the money comes back out of the till / bank, the books follow
+async function removeLeftover(id) {
+  const h = await load(id);
+  if (!(await markLeftovers([h])).has(String(h._id))) fail(`The payment ${h.heldNo} came with is still on ${h.invoiceNo}. Undo that payment instead (open the bill → Payments → Undo).`);
+  if ((h.payouts || []).some(p => !p.returned)) fail(`Some of ${h.heldNo} has been paid out. Undo those pay-outs first.`);
+  await removeHeld(h);
+  return { removed: h.heldNo };
+}
+
 async function load(id) {
   if (!mongoose.isValidObjectId(id)) fail('Invalid ID format');
   const h = await HeldMoney.findById(id);
@@ -231,4 +256,4 @@ async function chequeBack(chq) {
   await h.save();
 }
 
-module.exports = { splitOverpay, checkOverpay, holdFromInvoice, advanceFromInvoice, removeForInvoice, extrasOfPayment, checkExtrasRemovable, removeExtras, payout, deletePayout, chequeBack };
+module.exports = { splitOverpay, checkOverpay, holdFromInvoice, advanceFromInvoice, removeForInvoice, extrasOfPayment, checkExtrasRemovable, removeExtras, markLeftovers, removeLeftover, payout, deletePayout, chequeBack };

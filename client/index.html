@@ -768,11 +768,13 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
               <td class="mn cm" style="font-size:12px">{{fd(h.date)}}</td>
               <td><a v-if="h.invoice" href="#" class="mn ca" @click.prevent="openRptInvoice({invoiceId:h.invoice})">{{h.invoiceNo}}</a><span v-else class="mn" title="Bank money linked to this expense">{{h.invoiceNo}}</span></td>
               <td>{{h.customerName}}</td>
-              <td>{{h.purpose}}<div style="font-size:11px;color:var(--tx3)">in by {{h.received.map(r=>r.paymentMode==='bank'?'transfer to '+r.accountName:'cash ('+r.accountName+')').join(', ')}}</div></td>
+              <td>{{h.purpose}}<div style="font-size:11px;color:var(--tx3)">in by {{h.received.map(r=>r.paymentMode==='bank'?'transfer to '+r.accountName:'cash ('+r.accountName+')').join(', ')}}</div>
+                <div v-if="h.leftover" style="font-size:11px;color:var(--red);margin-top:2px">Left behind: the payment it came with was undone (or the bill deleted)</div></td>
               <td style="text-align:right" class="mn">{{f(h.amount)}}</td>
               <td style="text-align:right" class="mn">{{f(h.paidOut)}}</td>
               <td style="text-align:right;font-weight:700" class="mn" :class="n(h.remaining)>0.004?'ca':'cm'">{{f(h.remaining)}}</td>
-              <td style="white-space:nowrap"><button v-if="n(h.remaining)>0.004" class="btn btn-p btn-sm" @click="openHeldPay(h)">Pay out</button></td>
+              <td style="white-space:nowrap"><button v-if="h.leftover&&perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="removeLeftoverHeld(h)">Remove</button>
+                <button v-else-if="n(h.remaining)>0.004" class="btn btn-p btn-sm" @click="openHeldPay(h)">Pay out</button></td>
             </tr>
             <tr v-for="p in h.payouts" :key="p._id" style="font-size:12px;color:var(--tx2)">
               <td class="mn" style="padding-left:18px">↳ {{fd(p.date)}}</td>
