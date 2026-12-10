@@ -499,7 +499,7 @@ function printTaxReport(){
     if(!(list||[]).length)h+='<tr><td colspan="4" style="'+td+';text-align:center;color:#888">None for this period</td></tr>';
     return h+'</tbody><tfoot><tr style="font-weight:700"><td colspan="3" style="'+td+'">Total</td><td style="'+tdr+'">'+f((list||[]).reduce((s,x)=>s+(x.amount||0),0))+'</td></tr></tfoot></table>';
   };
-  let html=printHeader('Tax Report',fd(txFr.value)+' – '+fd(txTo.value))+block('Output Tax (Sales)',t.outputTaxes)+block('Input Tax (Purchases)',t.inputTaxes);
+  let html=printHeader('Tax Report',txRange.value)+block('Output Tax (Sales)',t.outputTaxes)+block('Input Tax (Purchases)',t.inputTaxes);
   if((t.irdPositions||[]).length){
     html+='<h3 style="color:#204d4a;margin:14px 0 6px">IRD Tax Positions</h3><table style="width:100%;border-collapse:collapse;font-size:12px">'+prHeadRow(['Tax',['Output (Sales)',1],['Input (Purchases)',1],['Position',1]])+'<tbody>';
     for(const p of t.irdPositions)html+='<tr><td style="'+td+'">'+tbEsc(p.name)+' <span style="color:#888">'+tbEsc(p.code)+' '+tbEsc(p.rate)+'%</span></td><td style="'+tdr+'">'+f(p.outputAmount)+'</td><td style="'+tdr+'">('+f(p.inputAmount)+')</td><td style="'+tdr+';font-weight:700">'+(p.netPayable>0?'Payable to IRD ':'Refundable ')+f(Math.abs(p.netPayable))+'</td></tr>';
@@ -512,7 +512,7 @@ function downloadTaxReportCsv(){
   for(const x of t.outputTaxes||[])rows.push(['Output (Sales)',x.name,x.code,x.creditable?'Yes':'No',String(x.rate),x.amount||0]);
   for(const x of t.inputTaxes||[])rows.push(['Input (Purchases)',x.name,x.code,x.creditable?'Yes':'No',String(x.rate),x.amount||0]);
   for(const p of t.irdPositions||[])rows.push(['IRD position',p.name,p.code,'Yes',String(p.rate),p.netPayable||0]);
-  downloadCsv('tax-report-'+txFr.value+'-to-'+txTo.value+'.csv',rows);
+  downloadCsv('tax-report-'+(txFr.value||'start')+'-to-'+(txTo.value||'today')+'.csv',rows);
 }
 const taxmStatus=v=>v>0?'Payable':v<0?'Refundable':'Nil';
 function printTaxMonthly(){
@@ -952,17 +952,29 @@ async function allInvsForStatement(){return invMore.value?await api('GET','/invo
 function clearInvFilters(){invF.value={type:'',search:'',from:'',to:'',delivery:''};invPeriod.value='';ifilt.value='';loadInvs();}
 // Bill date: quick periods (week starts Monday) or pick From / To
 const invPeriod=ref('');
-function setInvPeriod(){
+// Quick date periods, shared by the Invoices list and the Tax Report (weeks start Monday)
+function periodRange(p){
   const d=new Date(),day=x=>ymd(x),add=(x,k)=>{const y=new Date(x);y.setDate(y.getDate()+k);return y;};
-  const p=invPeriod.value;let fr='',to='';
-  if(p==='today'){fr=to=day(d);}
-  else if(p==='yesterday'){fr=to=day(add(d,-1));}
-  else if(p==='week'){fr=day(add(d,-((d.getDay()+6)%7)));to=day(d);}
-  else if(p==='month'){fr=day(new Date(d.getFullYear(),d.getMonth(),1));to=day(d);}
-  else if(p==='lastmonth'){fr=day(new Date(d.getFullYear(),d.getMonth()-1,1));to=day(new Date(d.getFullYear(),d.getMonth(),0));}
-  else if(p==='custom'){return;}   // pick the dates
-  invF.value.from=fr;invF.value.to=to;loadInvs();
+  const q0=Math.floor(d.getMonth()/3)*3;
+  if(p==='today')return [day(d),day(d)];
+  if(p==='yesterday')return [day(add(d,-1)),day(add(d,-1))];
+  if(p==='week')return [day(add(d,-((d.getDay()+6)%7))),day(d)];
+  if(p==='month')return [day(new Date(d.getFullYear(),d.getMonth(),1)),day(d)];
+  if(p==='lastmonth')return [day(new Date(d.getFullYear(),d.getMonth()-1,1)),day(new Date(d.getFullYear(),d.getMonth(),0))];
+  if(p==='quarter')return [day(new Date(d.getFullYear(),q0,1)),day(d)];
+  if(p==='lastquarter')return [day(new Date(d.getFullYear(),q0-3,1)),day(new Date(d.getFullYear(),q0,0))];
+  if(p==='year')return [day(new Date(d.getFullYear(),0,1)),day(d)];
+  if(p==='lastyear')return [day(new Date(d.getFullYear()-1,0,1)),day(new Date(d.getFullYear()-1,11,31))];
+  return ['',''];   // all dates
 }
+function setInvPeriod(){
+  if(invPeriod.value==='custom')return;   // pick the dates
+  [invF.value.from,invF.value.to]=periodRange(invPeriod.value);loadInvs();
+}
+// Tax Report: opens on this month; any period, or pick From / To
+const txPeriod=ref('month');
+function setTxPeriod(){if(txPeriod.value==='custom')return;[txFr.value,txTo.value]=periodRange(txPeriod.value);loadTaxRpt();}
+const txRange=computed(()=>!txFr.value&&!txTo.value?'All dates':(txFr.value?fd(txFr.value):'the start')+' – '+(txTo.value?fd(txTo.value):'today'));
 const invFiltered=computed(()=>{const F=invF.value;return !!(F.type||F.search.trim()||F.from||F.to||F.delivery||ifilt.value);});
 const delivLabel=s=>({fully_delivered:'Delivered',partial:'Part delivered',not_delivered:'Not delivered'}[s]||'');
 const delivClass=s=>({fully_delivered:'bpaid',partial:'bpart',not_delivered:'bover'}[s]||'bdrft');
@@ -2580,7 +2592,7 @@ return{tok,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,cha
 pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,
-txFr,txTo,txYear,txYears,curYear,curMonth,txMonthly,rpt,rptDate,rptTab,
+txFr,txTo,txPeriod,setTxPeriod,txRange,txYear,txYears,curYear,curMonth,txMonthly,rpt,rptDate,rptTab,
 psrch,ifilt,pofilt,docTypeFilt,exFrom,exTo,suppHist,stmtAcc,stmtFr,stmtTo,stmtRows,stmtInfo,
 payDoc,payAmt,payMode,payCashAcc,payBankAcc,payChqNo,payDate,payExtra,payFirstPart,
 iSrch,iSrchRes,iSrchLoading,poSrch,poSrchRes,invNoPreview,nInv,nPO,

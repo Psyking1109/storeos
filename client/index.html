@@ -503,7 +503,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       </select>
       <select v-model="invPeriod" @change="setInvPeriod" class="fc inv-period" style="width:140px" title="Bill date">
         <option value="">All dates</option><option value="today">Today</option><option value="yesterday">Yesterday</option>
-        <option value="week">This week</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="custom">Pick dates…</option>
+        <option value="week">This week</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="quarter">This quarter</option><option value="lastquarter">Last quarter</option><option value="year">This year</option><option value="lastyear">Last year</option><option value="custom">Pick dates…</option>
       </select>
       <label v-if="invPeriod" style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--tx3)">From<input v-model="invF.from" @change="invPeriod='custom';loadInvs()" type="date" class="fc" style="width:140px" title="From"/></label>
       <label v-if="invPeriod" style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--tx3)">To<input v-model="invF.to" @change="invPeriod='custom';loadInvs()" type="date" class="fc" style="width:140px" title="To"/></label>
@@ -1258,13 +1258,18 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 <template v-if="pg==='taxr'">
   <div class="topbar"><h2>Tax Report</h2>
     <div class="tba">
-      <input v-model="txFr" type="date" class="fc" @change="loadTaxRpt" style="width:135px"/>
-      <input v-model="txTo" type="date" class="fc" @change="loadTaxRpt" style="width:135px"/>
+      <select v-model="txPeriod" @change="setTxPeriod" class="fc" style="width:140px" title="Period">
+        <option value="">All dates</option><option value="today">Today</option><option value="yesterday">Yesterday</option>
+        <option value="week">This week</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="quarter">This quarter</option><option value="lastquarter">Last quarter</option><option value="year">This year</option><option value="lastyear">Last year</option><option value="custom">Pick dates…</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--tx3)">From<input v-model="txFr" type="date" class="fc" @change="txPeriod='custom';loadTaxRpt()" style="width:140px" title="From"/></label>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--tx3)">To<input v-model="txTo" type="date" class="fc" @change="txPeriod='custom';loadTaxRpt()" style="width:140px" title="To"/></label>
       <button class="btn btn-o btn-sm" @click="printTaxReport">Print / Save PDF</button>
       <button class="btn btn-o btn-sm" @click="downloadTaxReportCsv">Download CSV</button>
     </div>
   </div>
   <div class="content">
+    <div style="font-size:13px;color:var(--tx2);margin-bottom:10px">Showing <b style="color:var(--txt)">{{txRange}}</b></div>
     <div class="al al-i" style="margin-bottom:14px">Dynamic tax report — every tax you created appears here. Click any row to drill down. Set up taxes under <strong>Setup &rarr; Tax Rates</strong>.</div>
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
@@ -3689,7 +3694,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 
 <!-- TAX DETAIL MODAL -->
 <div class="mo" v-if="mTaxDetail" @click.self="mTaxDetail=false">
-  <div class="md md-lg"><div class="mh"><h3>Tax Detail — {{taxDetailData.code}}</h3><button class="xbtn" @click="mTaxDetail=false">×</button></div>
+  <div class="md md-lg"><div class="mh"><h3>Tax Detail — {{taxDetailData.code}} <span style="font-size:12px;font-weight:400;color:var(--tx3)">· {{txRange}}</span></h3><button class="xbtn" @click="mTaxDetail=false">×</button></div>
     <div class="mb">
       <div class="sg" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px">
         <div class="sc g"><div class="sl">Total on Invoices</div><div class="sv sm co">{{f(taxDetailData.totalInvoiceTax||0)}}</div><div class="ss">{{(taxDetailData.invoices||[]).length}} invoices</div></div>
