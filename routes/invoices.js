@@ -828,8 +828,11 @@ router.get('/:id/payments', requirePermission('invoices'), async (req, res) => {
       } else if (isInvPayRow(r)) {
         let chq = null;
         if (r.accountType === 'cheque') { chq = chqs.find(c => !used.has(String(c._id)) && Math.abs(c.amount - r.debit) < 0.005) || null; if (chq) used.add(String(chq._id)); }
+        const ex = await heldMoney.extrasOfPayment(inv, r);
+        const money = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const also = [...ex.held.map(h => `${money(h.amount)} held for ${h.purpose} (${h.heldNo})`), ...ex.kept.map(rc => `${money(rc.advance || rc.amount)} kept as advance (${rc.receiptNo})`)];
         out.push({ kind: 'invoice', id: r._id, date: r.date, amount: r.debit, how: r.accountType === 'cheque' ? 'cheque' + (chq ? ' #' + chq.chequeNo : '') : r.account,
-          chequeStatus: chq ? chq.status : '', undoable: !chq || chq.status === 'pending' });
+          chequeStatus: chq ? chq.status : '', undoable: !chq || chq.status === 'pending', also });
       } else if (r.credit > 0 && r.account === 'Accounts Receivable' && /^bankrcpt:/.test(r.narration || '')) {
         const br = await BankReceipt.findById(r.narration.split(':')[1]).select('receiptNo bankName').lean();
         out.push({ kind: 'bankrcpt', date: r.date, amount: r.credit, how: br ? 'bank money ' + br.bankName : 'bank money', ref: br ? br.receiptNo : '', where: 'Banking → To link' });
@@ -859,6 +862,9 @@ router.delete('/:id/payments/:rowId', requirePermission('invoices'), async (req,
     if (!ar) return res.status(400).json({ error: 'Could not find the other half of this payment; nothing was changed.' });
     if (row.accountType === 'bank' && await BankStatementLine.exists({ 'matches.refId': inv._id }))
       return res.status(400).json({ error: 'This invoice is matched to a bank statement line. Undo that reconciliation first.' });
+    // money paid on top of the bill with this payment (held for something / kept as advance) goes with it
+    const extras = await heldMoney.extrasOfPayment(inv, row);
+    await heldMoney.checkExtrasRemovable(extras);
     if (row.accountType === 'cheque') {
       const chqs = await Cheque.find({ invoice: inv._id, postedBy: 'invoice' });
       const chq = chqs.find(c => c.status === 'pending' && Math.abs(c.amount - amt) < 0.005);
@@ -872,6 +878,7 @@ router.delete('/:id/payments/:rowId', requirePermission('invoices'), async (req,
       const acc = await Model.findOne({ name: row.account }) || (row.accountType === 'cash' && inv.cashAccount ? await CashAccount.findById(inv.cashAccount) : null);
       if (acc) await Model.updateOne({ _id: acc._id }, { $inc: { currentBalance: -amt } });
     }
+    await heldMoney.removeExtras(extras);
     await Ledger.deleteMany({ _id: { $in: [row._id, ar._id] } });
     inv.paid = Math.max(0, Math.round(((inv.paid || 0) - amt) * 100) / 100);
     await inv.save();   // balance / status follow

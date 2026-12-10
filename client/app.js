@@ -2072,8 +2072,9 @@ const invPays=ref([]);
 async function loadInvPays(){invPays.value=[];if(!invDet.value||invDet.value.type!=='invoice')return;
   try{invPays.value=await api('GET','/invoices/'+invDet.value._id+'/payments');}catch(e){}}
 async function undoInvPay(p){
-  if(!confirm('Undo this payment of '+f(p.amount)+' ('+p.how+')?\n\n'+(p.how.startsWith('cheque')?'The cheque is removed from Cheques':'The money comes back out of '+p.how)+', and '+invDet.value.invoiceNo+' owes it again.'))return;
-  try{invDet.value=await api('DELETE','/invoices/'+invDet.value._id+'/payments/'+p.id);loadInvPays();loadInvs();loadCas();loadBaccs();}catch(e){alert(e.message);}}
+  const also=(p.also||[]).length?'\n\nPaid on top of the bill with it, and removed too (the money comes back out of '+p.how+'):\n• '+p.also.join('\n• '):'';
+  if(!confirm('Undo this payment of '+f(p.amount)+' ('+p.how+')?\n\n'+(p.how.startsWith('cheque')?'The cheque is removed from Cheques':'The money comes back out of '+p.how)+', and '+invDet.value.invoiceNo+' owes it again.'+also))return;
+  try{invDet.value=await api('DELETE','/invoices/'+invDet.value._id+'/payments/'+p.id);loadInvPays();loadInvs();loadCas();loadBaccs();if((p.also||[]).length&&typeof loadHelds==='function')loadHelds();}catch(e){alert(e.message);}}
 
 // ── DOCUMENT FLOW: Proforma → Invoice conversion ──────────────────
 const converting=ref(false);

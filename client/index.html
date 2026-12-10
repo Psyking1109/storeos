@@ -4198,7 +4198,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div v-for="(p,pi) in invPays" :key="pi" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:3px 0;border-top:1px solid var(--brd)" :style="pi?'':'border-top:none'">
         <span class="mn cm" style="font-size:11px;width:84px">{{fd(p.date)}}</span>
         <span style="flex:1">{{p.how}}<span v-if="p.ref" class="mn" style="color:var(--tx3)"> · {{p.ref}}</span>
-          <span v-if="p.chequeStatus&&p.chequeStatus!=='pending'" class="badge bpend" style="font-size:9px;margin-left:4px">{{p.chequeStatus}}</span></span>
+          <span v-if="p.chequeStatus&&p.chequeStatus!=='pending'" class="badge bpend" style="font-size:9px;margin-left:4px">{{p.chequeStatus}}</span>
+          <span v-for="a in (p.also||[])" :key="a" style="display:block;font-size:11px;color:var(--tx3)">+ {{a}}</span></span>
         <span class="mn" style="color:var(--grn)">{{f(p.amount)}}</span>
         <button v-if="p.kind==='invoice'&&p.undoable&&perm('canDeleteRecords')" class="btn btn-d btn-sm" @click="undoInvPay(p)" title="Undo this payment (a wrong entry)">↩ Undo</button>
         <span v-else-if="p.kind==='invoice'&&!p.undoable" style="font-size:11px;color:var(--tx3)">reverse on Cheques</span>

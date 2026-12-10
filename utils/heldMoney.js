@@ -19,6 +19,7 @@ const Cheque      = require('../models/Cheque');
 const Counter     = require('../models/Counter');
 const LedgerAccount   = require('../models/LedgerAccount');
 const CustomerReceipt = require('../models/CustomerReceipt');
+const Customer        = require('../models/Customer');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const EPS = 0.004;
@@ -109,17 +110,48 @@ async function advanceFromInvoice(inv, extraParts, date) {
   return done;
 }
 
+// Held money goes: the money comes back out of the till / bank it came into, and its ledger rows go
+async function removeHeld(h) {
+  for (const p of h.received) await move(p.paymentMode, p.cashAccount || p.bankAccount, -p.amount);
+  await Ledger.deleteMany({ sourceType: 'held', sourceId: h._id });
+  await HeldMoney.deleteOne({ _id: h._id });
+}
+
 // Deleting a bill: its held money goes too, if none of it was paid out
 async function removeForInvoice(inv) {
   const list = await HeldMoney.find({ invoice: inv._id });
   if (list.some(h => (h.payouts || []).length)) fail(`Money held from this bill (${list.find(h => h.payouts.length).heldNo}) has been paid out. Undo those pay-outs first (Expenses → Customer money held).`);
   const kept = await CustomerReceipt.findOne({ overpayOf: inv._id }).select('receiptNo');
   if (kept) fail(`The extra paid on this bill was kept as advance on receipt ${kept.receiptNo}. Undo it first (Customers → Payment → History).`);
-  for (const h of list) {
-    for (const p of h.received) await move(p.paymentMode, p.cashAccount || p.bankAccount, -p.amount);
-    await Ledger.deleteMany({ sourceType: 'held', sourceId: h._id });
-    await HeldMoney.deleteOne({ _id: h._id });
+  for (const h of list) await removeHeld(h);
+}
+
+// The extra paid on top of the bill with one payment (the invoice's cash / bank ledger row): money held
+// or kept as advance from the same bill, on the same day, that came into the same till / bank.
+// A cheque is never split, so a cheque payment has no extra.
+const dayOf = d => new Date(d).toISOString().slice(0, 10);
+async function extrasOfPayment(inv, row) {
+  const out = { held: [], kept: [] };
+  if (!['cash', 'bank'].includes(row.accountType)) return out;
+  for (const h of await HeldMoney.find({ invoice: inv._id }))
+    if (!h.bankReceipt && dayOf(h.date) === dayOf(row.date) && (h.received || []).some(p => p.accountName === row.account)) out.held.push(h);
+  for (const rc of await CustomerReceipt.find({ overpayOf: inv._id }))
+    if (dayOf(rc.date) === dayOf(row.date) && await Ledger.exists({ sourceType: 'receipt', sourceId: rc._id, account: row.account })) out.kept.push(rc);
+  return out;
+}
+// Undoing that payment: refuse (changing nothing) if any of the extra was paid out / used; otherwise it goes too
+async function checkExtrasRemovable(ex) {
+  const paid = ex.held.find(h => (h.payouts || []).length);
+  if (paid) fail(`${r2(paid.amount).toFixed(2)} of this payment is held for ${paid.purpose} (${paid.heldNo}) and some of it has been paid out. Undo those pay-outs first (Expenses → Customer money held).`);
+  for (const rc of ex.kept) {
+    const c = await Customer.findById(rc.customer);
+    if (c && r2(c.advance) < r2(rc.advance) - EPS) fail(`${r2(rc.advance).toFixed(2)} of this payment was kept as advance (${rc.receiptNo}) and some of it has been used since. Undo the payment that used it first (Customers → Payment → History).`);
   }
+}
+async function removeExtras(ex) {
+  const { undoReceipt } = require('./customerReceipts');
+  for (const rc of ex.kept) await undoReceipt(rc);
+  for (const h of ex.held) await removeHeld(h);
 }
 
 async function load(id) {
@@ -199,4 +231,4 @@ async function chequeBack(chq) {
   await h.save();
 }
 
-module.exports = { splitOverpay, checkOverpay, holdFromInvoice, advanceFromInvoice, removeForInvoice, payout, deletePayout, chequeBack };
+module.exports = { splitOverpay, checkOverpay, holdFromInvoice, advanceFromInvoice, removeForInvoice, extrasOfPayment, checkExtrasRemovable, removeExtras, payout, deletePayout, chequeBack };
