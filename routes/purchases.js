@@ -65,7 +65,7 @@ async function payPurchase(po, p) {
   if (po.supplier) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: -amount } });
   {
     const base = { date, description: `Payment ${po.purchaseNo}${po.supplierName ? ' — ' + po.supplierName : ''}`, reference: po.purchaseNo,
-      sourceType: 'purchase', sourceId: po._id, narration: `stage:${stage._id}` };
+      sourceType: 'purchase', sourceId: po._id, narration: `stage:${stage._id}`, ...(p.moneyId ? { moneyId: p.moneyId } : {}) };
     await Ledger.insertMany([
       { ...base, account: 'Accounts Payable', accountType: 'payable', debit: amount, credit: 0 },
       { ...base, account, accountType, debit: 0, credit: amount },

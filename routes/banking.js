@@ -350,27 +350,40 @@ router.get('/accounts/:id/statement', async (req, res) => {
       if (to) { const d = new Date(to); d.setHours(23,59,59); q.date.$lte = d; }
     }
     const entries = await Ledger.find(q).sort({ date: 1, createdAt: 1 }).lean();
-    // One money movement = one line, as on the bank's own statement: a transfer split over a bill and money held
-    // / kept as advance, a customer receipt over several bills, one transfer paying several POs. Its parts open under it.
-    const day = e => new Date(e.date).toISOString().slice(0, 10);
+    // One line per real money movement, as the bank's own statement shows it. A movement split over several
+    // things (a bill and money held / kept as advance from the same transfer, a receipt over several bills, one
+    // transfer paying several POs) is one line; its parts open under it. Separate transfers are never added
+    // together, even for the same bill on the same day.
+    //   moneyId    every part of one movement carries it (payments saved from now on)
+    //   receipt    a customer receipt is one movement (each part of a split payment is its own receipt)
+    //   older rows a bill's held / advance extra joins the bill payment saved with it (same bill, same save);
+    //              one supplier transfer over several POs: saved together (same description, within 3 s)
+    const at = e => new Date(e.createdAt || e.date).getTime();
+    const isOverpayAdv = e => e.sourceType === 'receipt' && /^Overpayment on /.test(e.description || '');
     const groupKey = e => {
-      const nar = e.narration || '';
-      let k = null;
-      if (e.sourceType === 'invoice' && /^receipt:/.test(nar)) k = 'rc:' + nar.slice(8);
-      else if (e.sourceType === 'receipt') k = /^Overpayment on /.test(e.description || '') ? 'bill:' + e.reference : 'rc:' + e.sourceId;
-      else if (e.sourceType === 'invoice' && !nar) k = 'bill:' + e.reference;
-      else if (e.sourceType === 'held' && nar === 'held') k = 'bill:' + e.reference;
-      else if (e.sourceType === 'purchase' && /^stage:/.test(nar) && e.createdAt)
-        k = 'po:' + String(e.description || '').replace(/^Payment \S+/, '') + ':' + Math.floor(new Date(e.createdAt).getTime() / 3000);
-      return k ? `${(e.debit || 0) > 0 ? 'in' : 'out'}|${day(e)}|${k}` : null;
+      const nar = e.narration || '', dir = (e.debit || 0) > 0 ? 'in' : 'out';
+      if (e.moneyId) return dir + '|m:' + e.moneyId;
+      if (e.sourceType === 'invoice' && /^receipt:/.test(nar)) return dir + '|rc:' + nar.slice(8);
+      if (e.sourceType === 'receipt' && !isOverpayAdv(e)) return dir + '|rc:' + e.sourceId;
+      if (e.sourceType === 'purchase' && /^stage:/.test(nar) && e.createdAt)
+        return dir + '|po:' + String(e.description || '').replace(/^Payment \S+/, '') + ':' + Math.floor(at(e) / 3000);
+      return null;
     };
+    const isBillPay = e => e.sourceType === 'invoice' && !e.narration && !e.moneyId && (e.debit || 0) > 0;
+    const isExtra = e => !e.moneyId && (e.debit || 0) > 0 && ((e.sourceType === 'held' && e.narration === 'held') || isOverpayAdv(e));
     const part = e => ({ _id: e._id, date: e.date, description: e.description, reference: e.reference, sourceType: e.sourceType, debit: e.debit || 0, credit: e.credit || 0 });
-    const lines = [], byKey = new Map();
+    const lines = [], byKey = new Map(), lastPay = new Map();
+    const join = (g, e) => { g.parts.push(part(e)); g.debit += e.debit || 0; g.credit += e.credit || 0; };
     for (const e of entries) {
       const k = groupKey(e);
-      if (k && byKey.has(k)) { const g = byKey.get(k); g.parts.push(part(e)); g.debit += e.debit || 0; g.credit += e.credit || 0; continue; }
+      if (k && byKey.has(k)) { join(byKey.get(k), e); continue; }
+      if (isExtra(e)) {   // older rows: the extra paid with a bill came in with that bill's payment
+        const lp = lastPay.get(e.reference);
+        if (lp && Math.abs(at(e) - lp.t) <= 10000) { join(lp.line, e); continue; }
+      }
       const line = { ...part(e), parts: [part(e)] };
       if (k) byKey.set(k, line);
+      if (isBillPay(e)) lastPay.set(e.reference, { line, t: at(e) });
       lines.push(line);
     }
     let bal = opening;

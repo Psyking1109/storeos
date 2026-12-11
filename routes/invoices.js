@@ -196,7 +196,8 @@ async function receivePayment(inv, p) {
     if (!acc) throw new Error('Cash account not found');
     account = acc.name;
   }
-  const base = { date, description: `Payment ${inv.invoiceNo}`, reference: inv.invoiceNo, sourceType: 'invoice', sourceId: inv._id };
+  const base = { date, description: `Payment ${inv.invoiceNo}`, reference: inv.invoiceNo, sourceType: 'invoice', sourceId: inv._id,
+    ...(p.moneyId ? { moneyId: p.moneyId } : {}) };   // the same transfer as money held / kept as advance with it
   await Ledger.insertMany([
     { ...base, account, accountType, debit: pay, credit: 0 },
     { ...base, account: 'Accounts Receivable', accountType: 'receivable', debit: 0, credit: pay },
@@ -403,7 +404,7 @@ router.post('/', createPermission, async (req, res) => {
       : subtotal + totalTax) - (data.discount || 0);
     // Paid more than the bill: the bill takes its total; the extra is kept in the customer's name
     // (advance) or held for another expense of theirs (utils/heldMoney.js) — never on the bill itself
-    let extraParts = [], overpay = null;
+    let extraParts = [], overpay = null, singleMoneyId;
     if (docType === 'invoice' && (Number(data.paid) || 0) > data.total + 0.004) {
       overpay = heldMoney.checkOverpay(data.overpay, data.customer);
       const parts = payParts || [{ amount: Math.round(Number(data.paid) * 100) / 100, paymentMode: data.paymentMode || 'cash',
@@ -411,6 +412,7 @@ router.post('/', createPermission, async (req, res) => {
       const split = heldMoney.splitOverpay(parts, Math.round(data.total * 100) / 100);
       extraParts = split.extraParts;
       if (payParts) payParts = split.billParts;
+      else singleMoneyId = (split.billParts[0] || {}).moneyId;
       data.paid = data.total;
       data.overpayment = { amount: Math.round(extraParts.reduce((s, p) => s + p.amount, 0) * 100) / 100, use: overpay.use, purpose: overpay.purpose };
     }
@@ -485,7 +487,7 @@ router.post('/', createPermission, async (req, res) => {
       await receivePayment(invoice, {
         amount: data.paid, paymentMode: data.paymentMode, cashAccount: data.cashAccount, bankAccount: data.bankAccount,
         chequeNo: data.chequeNo, chequeDate: data.chequeDate, chequeBank: data.chequeBank, chequeBranch: data.chequeBranch,
-        drawer: data.chequeDrawer, date: data.date,
+        drawer: data.chequeDrawer, date: data.date, moneyId: singleMoneyId,
       });
     }
     if (extraParts.length) {

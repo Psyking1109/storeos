@@ -3129,8 +3129,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <tr :class="row.grouped?'stmt-grp':''" :style="row.grouped?'cursor:pointer':''" @click="row.grouped&&(stmtOpen[row._id]=!stmtOpen[row._id])">
             <td class="mn cm">{{fd(row.date)}}</td><td><span class="badge" :class="row.debit>0?'bin':'bout'" style="text-transform:capitalize">{{row.grouped?'transfer':(row.sourceType||'entry')}}</span></td>
             <td><span v-if="row.grouped" style="color:var(--tx3);margin-right:4px">{{stmtOpen[row._id]?'▾':'▸'}}</span>{{row.description}}</td><td class="mn cm" style="font-size:10px">{{row.reference||'—'}}</td>
-            <td style="text-align:right;font-family:var(--fm);color:var(--grn)">{{row.debit?f(row.debit):''}}</td>
-            <td style="text-align:right;font-family:var(--fm);color:var(--red)">{{row.credit?f(row.credit):''}}</td>
+            <td style="text-align:right;font-family:var(--fm);color:var(--grn)"><span :style="row.grouped?'border-bottom:1px dotted currentColor':''" :title="row.grouped?'One deposit — click to see what it was for':''">{{row.debit?f(row.debit):''}}</span></td>
+            <td style="text-align:right;font-family:var(--fm);color:var(--red)"><span :style="row.grouped?'border-bottom:1px dotted currentColor':''" :title="row.grouped?'One payment — click to see what it was for':''">{{row.credit?f(row.credit):''}}</span></td>
             <td style="text-align:right;font-family:var(--fm);font-weight:700" :class="row.runningBalance>=0?'cg':'cr'">{{f(row.runningBalance)}}
               <button v-if="!row.grouped&&row.sourceType==='journal'&&perm('canDeleteRecords')" class="btn btn-d btn-sm" style="margin-left:6px;padding:1px 6px" @click.stop="delBankEntry(row)" title="Delete this money in / out entry">×</button></td>
           </tr>

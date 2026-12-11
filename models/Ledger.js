@@ -11,7 +11,11 @@ const ledgerSchema = new mongoose.Schema({
   reference:   { type: String, default: '' },
   sourceType:  { type: String, default: '' },   // 'invoice','purchase','cash','bank','cheque'
   sourceId:    { type: mongoose.Schema.Types.ObjectId },
-  narration:   { type: String, default: '' }
+  narration:   { type: String, default: '' },
+  // One real money movement (a deposit / transfer / payment) split over several things — a bill and money held
+  // or kept as advance, one transfer over several POs: every part carries the same id, and the bank statement
+  // shows it as one line (its parts open under it)
+  moneyId:     { type: String }
 }, { timestamps: true });
 
 ledgerSchema.index({ account: 1, date: 1 });

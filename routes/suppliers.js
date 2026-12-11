@@ -71,8 +71,9 @@ router.post('/:id/payments', async (req, res) => {
         history: [{ date: new Date(), action: 'created', note: `Supplier payment — ${sup.name}` }] });
       chequeId = chq._id;
     }
+    const moneyId = new mongoose.Types.ObjectId().toString();   // one transfer / cash payment over all these POs (bank statement: one line)
     for (const [po, amount, billNo] of parts)
-      await payPurchase(po, { amount, date, billNo, paymentMode: mode, cashAccount: b.cashAccount, bankAccount: b.bankAccount, reference: chequeNo || String(b.reference || ''),
+      await payPurchase(po, { amount, date, billNo, moneyId, paymentMode: mode, cashAccount: b.cashAccount, bankAccount: b.bankAccount, reference: chequeNo || String(b.reference || ''),
         chequeId, description: mode === 'cheque' ? `Cheque #${chequeNo} (${bank.name})` : 'Payment' });
     res.status(201).json({ supplier: sup.name, total, paid: parts.map(([po, amount]) => ({ purchaseNo: po.purchaseNo, amount })), chequeId });
   } catch (err) { res.status(400).json({ error: err.message }); }

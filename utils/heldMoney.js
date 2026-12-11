@@ -46,7 +46,9 @@ const move = (mode, id, delta) => delta && MODEL[mode] ? MODEL[mode].updateOne({
 // Split what was paid into the bill's part and the extra. The extra comes out of the cash / transfer
 // parts, last first: a cheque can't be split between the bill and something else.
 // parts: [{ paymentMode, cashAccount, bankAccount, amount, … }] → { billParts, extraParts }
-function splitOverpay(parts, total) {
+function splitOverpay(parts0, total) {
+  // each part is one money movement: the bill's share and the extra taken from it keep the same id (bank statement)
+  const parts = parts0.map(p => ({ ...p, moneyId: p.moneyId || new mongoose.Types.ObjectId().toString() }));
   const paid = r2(parts.reduce((s, p) => s + p.amount, 0));
   let extra = r2(paid - total);
   if (!(extra > EPS)) return { billParts: parts, extraParts: [] };
@@ -59,7 +61,7 @@ function splitOverpay(parts, total) {
     if (p.paymentMode !== 'cash' && p.paymentMode !== 'bank') continue;
     const take = r2(Math.min(p.amount, extra));
     p.amount = r2(p.amount - take); extra = r2(extra - take);
-    extraParts.unshift({ paymentMode: p.paymentMode, cashAccount: p.cashAccount, bankAccount: p.bankAccount, amount: take });
+    extraParts.unshift({ paymentMode: p.paymentMode, cashAccount: p.cashAccount, bankAccount: p.bankAccount, amount: take, moneyId: p.moneyId });
   }
   return { billParts: billParts.filter(p => p.amount > EPS), extraParts };
 }
@@ -81,7 +83,7 @@ async function holdFromInvoice(inv, extraParts, purpose, date) {
   await ensureHeldAccount();
   const received = [];
   for (const p of extraParts) { const acc = await account(p); received.push({ paymentMode: p.paymentMode, cashAccount: p.paymentMode === 'cash' ? acc._id : undefined,
-    bankAccount: p.paymentMode === 'bank' ? acc._id : undefined, accountName: acc.name, amount: p.amount }); }
+    bankAccount: p.paymentMode === 'bank' ? acc._id : undefined, accountName: acc.name, amount: p.amount, moneyId: p.moneyId }); }
   const amount = r2(received.reduce((s, p) => s + p.amount, 0));
   const h = await HeldMoney.create({ heldNo: await nextNo(), invoice: inv._id, invoiceNo: inv.invoiceNo, customer: inv.customer || undefined,
     customerName: inv.customerName || 'Walk-in Customer', date, amount, purpose, received, payouts: [], paidOut: 0 });
@@ -89,8 +91,9 @@ async function holdFromInvoice(inv, extraParts, purpose, date) {
     description: `Overpayment on ${inv.invoiceNo} — held for ${purpose} (${h.customerName})` };
   for (const p of received) {
     await move(p.paymentMode, p.cashAccount || p.bankAccount, p.amount);
-    await Ledger.insertMany([{ ...base, account: p.accountName, accountType: p.paymentMode, debit: p.amount, credit: 0 },
-      { ...base, ...HELD, debit: 0, credit: p.amount }]);
+    const mid = p.moneyId ? { moneyId: p.moneyId } : {};
+    await Ledger.insertMany([{ ...base, ...mid, account: p.accountName, accountType: p.paymentMode, debit: p.amount, credit: 0 },
+      { ...base, ...mid, ...HELD, debit: 0, credit: p.amount }]);
   }
   return h;
 }
@@ -105,7 +108,7 @@ async function advanceFromInvoice(inv, extraParts, date) {
     rc.overpayOf = inv._id; await rc.save();
     // the Daily Report lists it with the bill it was paid on
     await Ledger.updateMany({ sourceType: 'receipt', sourceId: rc._id, narration: 'advance' },
-      { $set: { reference: inv.invoiceNo, description: `Overpayment on ${inv.invoiceNo} — kept as advance for ${rc.customerName} (${rc.receiptNo})` } });
+      { $set: { reference: inv.invoiceNo, description: `Overpayment on ${inv.invoiceNo} — kept as advance for ${rc.customerName} (${rc.receiptNo})`, ...(p.moneyId ? { moneyId: p.moneyId } : {}) } });
     done.push(rc);
   }
   return done;
