@@ -56,6 +56,10 @@ const landingCostSchema = new mongoose.Schema({
   moneyAccountName: { type: String, default: '' },
   cashEntry:   { type: mongoose.Schema.Types.ObjectId, ref: 'CashEntry' },
   rowId:       { type: String },                              // stable id, assigned by the server
+  // A Customs assessment notice ("A tax I paid", filled in line by line): each line as on the notice.
+  // A line linked to a Tax Rate (taxCode, e.g. VAT) goes to that tax's account; the rest go into the goods' cost.
+  parts:       [{ code: String, name: String, amount: Number, taxCode: { type: String, default: '' }, claimable: Boolean, _id: false }],
+  notice:      { customsRef: { type: String, default: '' }, assessmentRef: { type: String, default: '' }, declarant: { type: String, default: '' } },
 }, { _id: false });
 
 // Payment stage — each payment made at different times

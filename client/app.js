@@ -914,6 +914,15 @@ async function loadCats(){try{cats.value=await api('GET','/products/meta/categor
 async function loadBrands(){try{brandList.value=await api('GET','/products/meta/brands');}catch(e){}}
 async function loadTxRates(){try{txRates.value=await api('GET','/tax');}catch(e){}}
 async function loadAllTxRates(){try{allTxRates.value=await api('GET','/tax/all');}catch(e){}}
+// Import taxes: the lines of a Customs assessment notice, named by you; optionally linked to a Tax Rate
+const importTaxes=ref([]);const newImpTax=ref({code:'',name:'',taxCode:''});const impTaxErr=ref('');
+async function loadImportTaxes(){try{importTaxes.value=await api('GET','/tax/import');}catch(e){importTaxes.value=[];}}
+async function addImportTax(){const t=newImpTax.value;impTaxErr.value='';
+  if(!String(t.code||'').trim()){impTaxErr.value='Enter the code as it is on the notice (e.g. CID)';return;}
+  try{await api('POST','/tax/import',t);newImpTax.value={code:'',name:'',taxCode:''};loadImportTaxes();}catch(e){impTaxErr.value=e.message;}}
+async function saveImportTax(t){impTaxErr.value='';try{await api('PUT','/tax/import/'+t._id,{code:t.code,name:t.name,taxCode:t.taxCode||''});loadImportTaxes();}catch(e){impTaxErr.value=e.message;loadImportTaxes();}}
+async function delImportTax(t){if(!confirm('Remove '+t.code+' ('+t.name+') from the list? Purchases already saved keep it.'))return;
+  try{await api('DELETE','/tax/import/'+t._id);loadImportTaxes();}catch(e){impTaxErr.value=e.message;}}
 // Invoices list filters: invoice type ('' all, 'standard' none, or a type id), bill no / customer search,
 // date range, delivery ('' all, 'delivered', 'undelivered')
 const invF=ref({type:'',search:'',from:'',to:'',delivery:''});
@@ -1099,7 +1108,7 @@ watch(pg,async p=>{
   if(p==='drpt')loadRpt();
   if(p==='taxr')loadTaxRpt();
   if(p==='taxm')loadTaxMonthly();
-  if(p==='txrt'){loadAllTxRates();loadLedgerAccs();}
+  if(p==='txrt'){loadAllTxRates();loadLedgerAccs();loadImportTaxes();loadTxRates();}
   if(p==='txacc')loadTxAccs();
   if(p==='invt'){loadInvTypes();loadIrdSettings();}
   if(p==='loc'){loadLocs();loadProds();}
@@ -2405,8 +2414,17 @@ const mExtraCost=ref(false);const eCost=ref({});
 // Taxes you can put on a purchase / extra cost: input or both, for purchases, imports or all
 const purchaseTaxes=computed(()=>txRates.value.filter(t=>['input','both'].includes(t.type)&&['purchases','imports','all'].includes(t.appliesTo)));
 // Same sums the server does (routes/purchases.js extraCostRow); the server's figures win on save.
+// A notice line linked to a tax: claimable or not comes from Tax Rates (the server decides the same way)
+const ecLineClaim=p=>{const t=txRates.value.find(x=>x.code===p.taxCode);return!!(t&&t.creditable);};
 function lcPreview(c){
-  const r2=x=>Math.round(x*100)/100;const ent=n(c.entered);
+  const r2=x=>Math.round(x*100)/100;
+  if(c.kind==='tax'&&c.mode==='notice'){
+    const ls=(c.parts||[]).filter(p=>n(p.amount)>0);
+    const base=r2(ls.filter(p=>!p.taxCode).reduce((s,p)=>s+n(p.amount),0)),tax=r2(ls.filter(p=>p.taxCode).reduce((s,p)=>s+n(p.amount),0));
+    const claimTax=r2(ls.filter(p=>p.taxCode&&ecLineClaim(p)).reduce((s,p)=>s+n(p.amount),0));
+    return{base,tax,total:r2(base+tax),landed:r2(base+tax-claimTax),claimTax};
+  }
+  const ent=n(c.entered);
   const mode=c.kind==='tax'?'tax':(c.taxMode||'none');const rate=n(c.taxRate);
   let base=ent,tax=0;
   if(mode==='included'){tax=r2(ent*rate/(100+rate));base=r2(ent-tax);}
@@ -2421,14 +2439,20 @@ const ecCurrency=computed(()=>{const p=eCost.value.target==='new'?nPO.value:poDe
 function openExtraCost(target){
   eCost.value={target:target||'det',kind:'',description:'',entered:'',currency:'LKR',amountForeign:'',date:target==='new'?(nPO.value.date||today):today,taxMode:'none',taxCode:'',taxRate:'',claimable:true,addToCost:true,
     costAccount:coSettings.value.defaultLandingCostAccount||'Landing Costs',method:'value',payMode:'owe',cashAccount:'',bankAccount:''};
-  mErr.value='';loadTxRates();loadCas();loadBaccs();if(!ledgerAccs.value.length)loadLedgerAccs();mExtraCost.value=true;
+  mErr.value='';loadTxRates();loadCas();loadBaccs();loadImportTaxes();if(!ledgerAccs.value.length)loadLedgerAccs();mExtraCost.value=true;
 }
-function ecPickKind(k){const c=eCost.value;c.kind=k;c.taxMode='none';c.taxCode='';c.addToCost=true;if(k==='tax'&&!c.description)c.description='';}
+// "A tax I paid" from a Customs assessment notice: one line per import tax in your list (Setup → Tax Rates)
+function ecNoticeMode(){const c=eCost.value;c.mode='notice';c.notice=c.notice||{customsRef:'',assessmentRef:'',declarant:''};
+  if(!(c.parts||[]).length)c.parts=importTaxes.value.map(t=>({code:t.code,name:t.name,taxCode:t.taxCode||'',amount:''}));}
+function ecAddLine(code){const c=eCost.value;const t=importTaxes.value.find(x=>x.code===code);if(!t)return;c.parts.push({code:t.code,name:t.name,taxCode:t.taxCode||'',amount:''});}
+function ecPickKind(k){const c=eCost.value;c.kind=k;c.taxMode='none';c.taxCode='';c.addToCost=true;if(k==='tax'&&!c.description)c.description='';
+  c.mode='';if(k==='tax'&&importTaxes.value.length)ecNoticeMode();}
 function ecPickTax(){const c=eCost.value;const t=txRates.value.find(x=>x.code===c.taxCode);if(!t)return;c.taxRate=t.rate;c.claimable=!!t.creditable;if(c.kind==='tax')c.addToCost=!t.creditable;if(!c.description&&c.kind==='tax')c.description=t.name;}
 function ecSetForeign(){const c=eCost.value;if(c.currency!=='LKR')c.entered=Math.round(n(c.amountForeign)*ecRate.value*100)/100;}
 async function saveExtraCost(){
   const c=eCost.value;
   if(!c.kind){mErr.value='Choose: a cost, or a tax you paid';return;}
+  if(c.kind==='tax'&&c.mode==='notice')return saveNoticeCost();
   if(!c.description){mErr.value=c.kind==='tax'?'Say what the tax is (e.g. Customs duty)':'Say what the cost is for';return;}
   if(!(n(c.entered)>0)){mErr.value='Amount must be more than 0';return;}
   if((c.kind==='tax'||c.taxMode!=='none')&&!c.taxCode){mErr.value='Choose the tax';return;}
@@ -2449,12 +2473,34 @@ async function saveExtraCost(){
   }catch(e){mErr.value=e.message;}
   saving.value=false;
 }
+async function saveNoticeCost(){
+  const c=eCost.value;const ls=(c.parts||[]).filter(p=>n(p.amount)!==0);
+  if(!ls.length){mErr.value='Enter the amount of at least one line from the notice';return;}
+  for(const p of ls){if(n(p.amount)<0){mErr.value=p.name+' can\'t be below 0';return;}}
+  if(c.payMode==='cash'&&!c.cashAccount){mErr.value='Select the cash account it was paid from';return;}
+  if(c.payMode==='bank'&&!c.bankAccount){mErr.value='Select the bank account it was paid from';return;}
+  const pv=lcPreview(c),nt=c.notice||{};
+  const row={kind:'tax',description:String(c.description||'').trim()||('Customs assessment'+(nt.assessmentRef||nt.customsRef?' '+(nt.assessmentRef||nt.customsRef):'')),
+    parts:ls.map(p=>({code:p.code,name:p.name,taxCode:p.taxCode||'',amount:Math.round(n(p.amount)*100)/100})),notice:{customsRef:nt.customsRef||'',assessmentRef:nt.assessmentRef||'',declarant:nt.declarant||''},
+    taxMode:'none',entered:pv.total,currency:'LKR',date:c.date,method:c.method||'value',costAccount:pv.base?(coSettings.value.defaultLandingCostAccount||'Landing Costs'):'',
+    amount:pv.total,baseAmount:pv.base,taxAmount:pv.tax,landedAmount:pv.landed,claimable:pv.tax>0&&pv.claimTax===pv.tax,addToCost:true,
+    payMode:c.payMode||'owe',cashAccount:c.payMode==='cash'?c.cashAccount:undefined,bankAccount:c.payMode==='bank'?c.bankAccount:undefined,
+    moneyAccountName:c.payMode==='cash'?(cas.value.find(a=>a._id===c.cashAccount)||{}).name:c.payMode==='bank'?(baccs.value.find(a=>a._id===c.bankAccount)||{}).name:''};
+  if(c.target==='new'){nPO.value.landingCosts.push(row);calcPO();mExtraCost.value=false;return;}
+  saving.value=true;mErr.value='';
+  try{poDet.value=await api('PUT','/purchases/'+poDet.value._id,{landingCosts:[...(poDet.value.landingCosts||[]),row]});mExtraCost.value=false;loadPOs();}
+  catch(e){mErr.value=e.message;}
+  saving.value=false;
+}
+// A notice's lines in one line: "CID 344,093.00 · … · VAT 889,248.00 (to VAT, claimable)"
+const lcParts=lc=>(lc.parts||[]).map(p=>(p.code||p.name)+' '+f(p.amount)+(p.taxCode?' (to '+p.taxCode+(p.claimable?', claimable':', not claimable')+')':'')).join(' · ');
 // Paid straight from cash / bank: not part of what you owe the supplier
 const lcDirect=lc=>!!lc.kind&&['cash','bank'].includes(lc.payMode);
 // "Freight — 11,800.00 (VAT 1,800.00, claimable)"
 function lcLabel(lc){
   if(!lc.kind)return lc.description+' — '+f(lc.amount);
   const paid=lcDirect(lc)?' · paid from '+(lc.moneyAccountName||lc.payMode):'';
+  if(lc.kind==='tax'&&(lc.parts||[]).length)return lc.description+' — '+f(lc.amount)+' ('+[n(lc.amount)-n(lc.landedAmount)>0.004?f(n(lc.amount)-n(lc.landedAmount))+' claimable':'',n(lc.landedAmount)?f(lc.landedAmount)+' into the goods\' cost':''].filter(Boolean).join(', ')+')'+paid;
   if(lc.kind==='tax')return lc.description+' — '+f(lc.amount)+' ('+(lc.claimable?'claimable':(lc.addToCost?'not claimable, part of cost':'not claimable'))+')'+paid;
   return lc.description+' — '+f(lc.amount)+(lc.taxAmount?' ('+lc.taxCode+' '+f(lc.taxAmount)+', '+(lc.claimable?'claimable':'not claimable')+')':'')+paid;
 }
@@ -2477,7 +2523,8 @@ const poTimeline=computed(()=>{
       undo:perm('undoPayments')?()=>delReceipt(rc):null,undoLabel:'Undo'});
   }
   (po.landingCosts||[]).forEach((lc,i)=>ev.push({key:'c'+i,date:lc.date||po.date,icon:lc.kind==='tax'?'🧾':'🚚',text:(lc.kind==='tax'?'Tax paid — ':'Extra cost — ')+lcLabel(lc),
-    sub:'',undo:po.isFinalized?null:()=>delExtraCost(i),undoLabel:'Remove'}));
+    sub:(lc.parts||[]).length?[lc.notice&&lc.notice.customsRef?'Customs ref '+lc.notice.customsRef:'',lc.notice&&lc.notice.declarant?'Agent '+lc.notice.declarant:'',lcParts(lc)].filter(Boolean).join(' · '):'',
+    undo:po.isFinalized?null:()=>delExtraCost(i),undoLabel:'Remove'}));
   return ev.sort((a,b)=>new Date(b.date)-new Date(a.date));
 });
 
@@ -2680,7 +2727,7 @@ openBAcc,saveBAcc,delBAcc,openBankInOut,delBankEntry,mCashEntry,eCashEnt,openCas
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
-openLoc,saveLoc,openEditInv,saveEditInv,canEditInv,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
+openLoc,saveLoc,openEditInv,saveEditInv,canEditInv,importTaxes,newImpTax,impTaxErr,loadImportTaxes,addImportTax,saveImportTax,delImportTax,ecNoticeMode,ecAddLine,ecLineClaim,lcParts,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
 loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,openQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,
 irdSettings,irdSettingsErr,savingIrd,loadIrdSettings,previewIrdNumber,saveIrdSettings,numStd,saveStdNumbering,invTypePreview,invTypeUsesIrd,irdPreviewShown,cycleLabel,

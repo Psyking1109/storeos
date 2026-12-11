@@ -27,6 +27,50 @@ async function taxAccountError(t) {
 }
 const asBool = v => v === true || v === 'true';
 
+// ── Import taxes: the lines of a Customs assessment notice (your own list) ──
+const ImportTax = require('../models/ImportTax');
+const cleanImportTax = async b => {
+  const code = String(b.code || '').trim().toUpperCase().replace(/\s+/g, '_');
+  const name = String(b.name || '').trim() || code;
+  const taxCode = String(b.taxCode || '').trim();
+  if (!code) return { error: 'Enter the code as it is on the notice (e.g. CID)' };
+  if (taxCode && !(await TaxRate.exists({ code: taxCode, active: true }))) return { error: `"${taxCode}" is not an active tax in Tax Rates` };
+  return { code, name, taxCode, order: Number(b.order) || 0 };
+};
+router.get('/import', requireAuth, async (req, res) => {
+  try { res.json(await ImportTax.find().sort({ order: 1, createdAt: 1 })); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+router.post('/import', requireAuth, requirePermission('taxRates'), async (req, res) => {
+  try {
+    const t = await cleanImportTax(req.body || {});
+    if (t.error) return res.status(400).json({ error: t.error });
+    if (await ImportTax.exists({ code: t.code })) return res.status(400).json({ error: `${t.code} is already in the list` });
+    if (!req.body.order) t.order = (await ImportTax.countDocuments()) + 1;
+    res.status(201).json(await ImportTax.create(t));
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
+router.put('/import/:id', requireAuth, requirePermission('taxRates'), async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
+    const cur = await ImportTax.findById(req.params.id);
+    if (!cur) return res.status(404).json({ error: 'Not found' });
+    const t = await cleanImportTax({ ...cur.toObject(), ...req.body });
+    if (t.error) return res.status(400).json({ error: t.error });
+    if (await ImportTax.exists({ code: t.code, _id: { $ne: cur._id } })) return res.status(400).json({ error: `${t.code} is already in the list` });
+    Object.assign(cur, t); await cur.save();
+    res.json(cur);
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
+// Purchases keep their own copy of each line (label, amount, link), so removing one here changes nothing saved
+router.delete('/import/:id', requireAuth, requirePermission('taxRates'), async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID' });
+    await ImportTax.deleteOne({ _id: req.params.id });
+    res.json({ message: 'Removed' });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // GET active tax rates
 // Sales documents that count for tax: invoices (+) and credit notes / returns (-). Proformas never count.
 const SALES_DOCS = { type: { $in: ['invoice', 'credit_note'] } };

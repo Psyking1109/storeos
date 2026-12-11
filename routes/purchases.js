@@ -130,6 +130,7 @@ const unset = v => v === undefined || v === null || v === '';
 function extraCostRow(lc, ctx, exRate) {
   const what = lc.description || 'Extra cost';
   if (!['cost', 'tax'].includes(lc.kind)) throw new Error(`${what}: unknown extra cost type`);
+  if (isNotice(lc)) return noticeRow(lc, ctx);
   if (lc.currency && lc.currency !== 'LKR' && lc.amountForeign) lc.entered = lc.amountForeign * exRate;
   const entered = r2(Number(lc.entered) || 0);
   if (!(entered > 0)) throw new Error(`${what}: enter an amount more than 0`);
@@ -161,6 +162,53 @@ function extraCostRow(lc, ctx, exRate) {
     throw new Error(`${what}: "${lc.costAccount}" is not an active account in the Chart of Accounts`);
   lc.landedAmount = lc.addToCost ? r2(base + (lc.claimable ? 0 : t)) : 0;
   lc.isImportTax = false;
+  delete lc.parts;
+  payTail(lc, what);
+}
+
+// A Customs assessment notice: one extra cost made of lines (CID, PAL, VAT…), as typed from the notice.
+// A line linked to a Tax Rate goes to that tax: claimable (per Tax Rates, e.g. VAT) to the tax account and not
+// into cost; not claimable to the tax's cost account and into the goods' cost. Lines not linked are labels:
+// their amounts go to the extra-cost account and into the goods' cost.
+const isNotice = lc => lc.kind === 'tax' && Array.isArray(lc.parts) && lc.parts.length > 0;
+function noticeRow(lc, ctx) {
+  const nt = lc.notice || {};
+  lc.notice = { customsRef: String(nt.customsRef || '').trim(), assessmentRef: String(nt.assessmentRef || '').trim(), declarant: String(nt.declarant || '').trim() };
+  if (!String(lc.description || '').trim()) lc.description = 'Customs assessment' + (lc.notice.assessmentRef || lc.notice.customsRef ? ' ' + (lc.notice.assessmentRef || lc.notice.customsRef) : '');
+  const what = lc.description;
+  const parts = [];
+  for (const p0 of lc.parts) {
+    const amount = r2(Number(p0.amount) || 0);
+    if (!amount) continue;
+    const code = String(p0.code || '').trim(), name = String(p0.name || '').trim() || code;
+    if (!name) throw new Error(`${what}: every line needs a name`);
+    if (amount < 0) throw new Error(`${what}: ${name} can't be below 0`);
+    const p = { code, name, amount, taxCode: String(p0.taxCode || '').trim() };
+    if (p.taxCode) {
+      const t = ctx.taxMap[p.taxCode];
+      if (!t) throw new Error(`${what}: ${name} is linked to "${p.taxCode}", which is not an active tax in Tax Rates`);
+      p.claimable = unset(p0.claimable) ? !!t.creditable : asBool(p0.claimable);
+    }
+    parts.push(p);
+  }
+  if (!parts.length) throw new Error(`${what}: enter the amount of at least one line`);
+  const base = r2(parts.filter(p => !p.taxCode).reduce((s, p) => s + p.amount, 0));
+  const tax = r2(parts.filter(p => p.taxCode).reduce((s, p) => s + p.amount, 0));
+  const costTax = r2(parts.filter(p => p.taxCode && !p.claimable).reduce((s, p) => s + p.amount, 0));
+  lc.parts = parts;
+  lc.taxMode = 'none'; lc.taxCode = ''; lc.taxRate = undefined; lc.currency = 'LKR'; lc.amountForeign = 0;
+  lc.entered = r2(base + tax); lc.baseAmount = base; lc.taxAmount = tax; lc.amount = lc.entered;
+  lc.claimable = tax > 0 && parts.every(p => !p.taxCode || p.claimable);
+  lc.addToCost = true;
+  lc.costAccount = base ? (lc.costAccount || ctx.landingAccount) : '';
+  if (lc.costAccount && lc.costAccount !== ctx.landingAccount && !ctx.accType[lc.costAccount])
+    throw new Error(`${what}: "${lc.costAccount}" is not an active account in the Chart of Accounts`);
+  lc.landedAmount = r2(base + costTax);
+  lc.isImportTax = false;
+  payTail(lc, what);
+}
+// What is shared by every tax-aware row: how it's spread, how it's paid
+function payTail(lc, what) {
   if (!['value', 'qty', 'equal'].includes(lc.method)) lc.method = 'value';
   lc.payMode = ['cash', 'bank'].includes(lc.payMode) ? lc.payMode : 'owe';
   if (lc.payMode === 'cash' && !lc.cashAccount) throw new Error(`${what}: select the cash account it was paid from`);
@@ -168,13 +216,18 @@ function extraCostRow(lc, ctx, exRate) {
   if (lc.payMode !== 'cash') delete lc.cashAccount;
   if (lc.payMode !== 'bank') delete lc.bankAccount;
 }
+// The tax amounts of a row: each linked line of a notice, or the row's one tax
+const rowTaxes = lc => isNotice(lc) ? lc.parts.filter(p => p.taxCode).map(p => ({ taxCode: p.taxCode, amount: p.amount, claimable: !!p.claimable }))
+  : lc.taxAmount ? [{ taxCode: lc.taxCode, amount: lc.taxAmount, claimable: !!lc.claimable }] : [];
 
 // ── Extra costs paid directly from cash / bank (not added to what you owe the supplier) ──
 const paidDirect = lc => !!lc.kind && ['cash', 'bank'].includes(lc.payMode);
 const newRowId = () => new mongoose.Types.ObjectId().toString();
 // The fields a person enters; if none changed, a saved row keeps its saved figures
 const ROW_INPUT = ['kind', 'taxMode', 'entered', 'taxCode', 'taxRate', 'claimable', 'addToCost', 'costAccount', 'method', 'payMode', 'currency', 'amountForeign', 'description'];
-const sameInput = (a, b) => ROW_INPUT.every(k => String(a[k] ?? '') === String(b[k] ?? ''));
+const partsKey = x => JSON.stringify([(x.parts || []).map(p => [p.code || '', p.name || '', Number(p.amount) || 0, p.taxCode || '']),
+  ['customsRef', 'assessmentRef', 'declarant'].map(k => (x.notice && x.notice[k]) || '')]);
+const sameInput = (a, b) => ROW_INPUT.every(k => String(a[k] ?? '') === String(b[k] ?? '')) && partsKey(a) === partsKey(b);
 
 // Check the cash / bank account exists before anything is saved; returns its name
 async function directAccountName(lc) {
@@ -188,7 +241,7 @@ function directLedgerRows(po, lc, ctx) {
     description: `${lc.description} — PO ${po.purchaseNo} (paid directly)` };
   const le = [];
   if (lc.baseAmount) le.push({ ...base, account: lc.costAccount, accountType: ctx.accType[lc.costAccount] || 'expense', debit: lc.baseAmount, credit: 0 });
-  if (lc.taxAmount) le.push(purchaseTaxRow(ctx.taxMap, lc.taxCode, lc.taxAmount, lc.claimable, base));
+  for (const t of rowTaxes(lc)) le.push(purchaseTaxRow(ctx.taxMap, t.taxCode, t.amount, t.claimable, base));
   le.push({ ...base, account: lc.moneyAccountName, accountType: lc.payMode, debit: 0, credit: lc.amount });
   return le;
 }
@@ -291,12 +344,12 @@ function computePurchase(data, ctx) {
       if (!lc._frozen) extraCostRow(lc, ctx, exRate);
       delete lc._frozen;
       if (paidDirect(lc)) {   // its own rows (directLedgerRows); not part of the purchase total
-        addTax(lc.taxCode, '', lc.taxAmount, lc.claimable, false);
+        for (const t of rowTaxes(lc)) addTax(t.taxCode, '', t.amount, t.claimable, false);
         landedTotal += lc.landedAmount || 0;
         continue;
       }
       addCost(lc.costAccount, lc.baseAmount);
-      addTax(lc.taxCode, '', lc.taxAmount, lc.claimable);
+      for (const t of rowTaxes(lc)) addTax(t.taxCode, '', t.amount, t.claimable);
     }
     landingTotal += lc.amount || 0;
     landedTotal += lc.landedAmount || 0;
@@ -806,6 +859,8 @@ router.put('/:id', async (req, res) => {
 async function repostTaxes(po, overrides, code, claimable) {
   const items = po.items.map(plain);
   const costs = (po.landingCosts || []).map(plain).map(c => {
+    if (code && c.kind && !paidDirect(c) && isNotice(c) && c.parts.some(p => p.taxCode === code))
+      return { ...c, parts: c.parts.map(p => (p.taxCode === code ? { ...p, claimable } : p)) };   // worked out again
     if (code && c.kind && !paidDirect(c) && c.taxCode === code)
       return { ...c, claimable, addToCost: c.kind === 'cost' ? c.addToCost : !claimable };   // worked out again
     return { ...c, _frozen: true };

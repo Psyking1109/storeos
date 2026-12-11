@@ -1412,6 +1412,29 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <tr v-if="!allTxRates.length"><td colspan="9" class="emp"><div class="eic">🏷</div><div>No tax rates yet. Create your first one.</div></td></tr>
       </tbody>
     </table></div></div>
+    <!-- Import taxes: the lines of a Customs assessment notice -->
+    <div class="card imp-taxes" style="margin-top:18px">
+      <div style="padding:12px 14px 4px"><div style="font-weight:700;color:var(--txt)">Import taxes <span style="font-weight:400;font-size:12px;color:var(--tx3)">(the lines on a Customs assessment notice)</span></div>
+        <div style="font-size:12px;color:var(--tx3);margin-top:4px">Type each tax as it is on the notice. <b>Link</b> one to a tax rate above when it needs its own account (e.g. VAT, which you claim back). Lines not linked are just labels: their amounts become part of what the goods cost. You fill them in under Purchases → Extra cost → 🧾 A tax I paid.</div>
+        <div v-if="impTaxErr" class="al al-d" style="margin:8px 0 0">{{impTaxErr}}</div></div>
+      <div class="tw"><table>
+        <thead><tr><th style="width:110px">Code</th><th>Name</th><th style="width:240px">Linked to</th><th style="width:70px"></th></tr></thead>
+        <tbody>
+          <tr v-for="t in importTaxes" :key="t._id">
+            <td><input v-model="t.code" class="fc" style="text-transform:uppercase" @change="saveImportTax(t)"/></td>
+            <td><input v-model="t.name" class="fc" @change="saveImportTax(t)"/></td>
+            <td><select v-model="t.taxCode" class="fc" @change="saveImportTax(t)"><option value="">— Not linked (part of cost) —</option><option v-for="r in txRates" :key="r.code" :value="r.code">{{r.code}} — {{r.name}}{{r.creditable?' (claimable)':''}}</option></select></td>
+            <td><button class="btn btn-d btn-sm" @click="delImportTax(t)">Remove</button></td>
+          </tr>
+          <tr class="imp-new">
+            <td><input v-model="newImpTax.code" class="fc" placeholder="CID" style="text-transform:uppercase" @keydown.enter="addImportTax"/></td>
+            <td><input v-model="newImpTax.name" class="fc" placeholder="Customs Import Duty" @keydown.enter="addImportTax"/></td>
+            <td><select v-model="newImpTax.taxCode" class="fc"><option value="">— Not linked (part of cost) —</option><option v-for="r in txRates" :key="r.code" :value="r.code">{{r.code}} — {{r.name}}{{r.creditable?' (claimable)':''}}</option></select></td>
+            <td><button class="btn btn-p btn-sm" @click="addImportTax">Add</button></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </div>
   </div>
 </template>
 
@@ -4035,6 +4058,38 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <button class="btn" :class="eCost.kind==='tax'?'btn-p':'btn-o'" style="flex:1;padding:12px;font-size:14px" @click="ecPickKind('tax')">🧾 A tax I paid<div style="font-size:11px;font-weight:400;opacity:.8">duty, import VAT…</div></button>
       </div>
       <div class="fg" v-if="eCost.kind">
+        <!-- A Customs assessment notice, line by line (your import taxes, Setup → Tax Rates) -->
+        <template v-if="eCost.kind==='tax'&&eCost.mode==='notice'">
+          <div class="fr">
+            <div class="fl"><label>Customs reference</label><input v-model="eCost.notice.customsRef" class="fc" placeholder="2026 CBHQ1 I 196919"/></div>
+            <div class="fl"><label>Assessment no.</label><input v-model="eCost.notice.assessmentRef" class="fc" placeholder="A 196938"/></div>
+          </div>
+          <div class="fr">
+            <div class="fl"><label>Clearing agent</label><input v-model="eCost.notice.declarant" class="fc" placeholder="who cleared it"/></div>
+            <div class="fl"><label>Date</label><input v-model="eCost.date" type="date" class="fc"/></div>
+          </div>
+          <div class="notice-lines" style="border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px">
+            <div style="display:grid;grid-template-columns:70px 1fr 130px 150px 28px;gap:6px;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:4px"><span>Code</span><span>Tax</span><span style="text-align:right">Amount</span><span>Goes to</span><span></span></div>
+            <div v-for="(p,pi) in eCost.parts" :key="pi" class="notice-line" style="display:grid;grid-template-columns:70px 1fr 130px 150px 28px;gap:6px;align-items:center;margin-bottom:4px">
+              <span class="mn ca" style="font-size:12px">{{p.code}}</span><span style="font-size:13px">{{p.name}}</span>
+              <input v-model="p.amount" type="number" min="0" step="0.01" class="fc" style="text-align:right" placeholder="0"/>
+              <span style="font-size:11px" :style="p.taxCode&&ecLineClaim(p)?'color:var(--grn)':'color:var(--tx3)'">{{p.taxCode?(ecLineClaim(p)?p.taxCode+' account (claimable)':p.taxCode+' (not claimable, cost)'):'goods\' cost'}}</span>
+              <button type="button" class="btn btn-d btn-sm" style="padding:1px 6px" @click="eCost.parts.splice(pi,1)" title="Not on this notice">×</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
+              <select v-if="importTaxes.some(t=>!eCost.parts.some(p=>p.code===t.code))" class="fc" style="width:auto;font-size:12px" @change="e=>{ecAddLine(e.target.value);e.target.value=''}"><option value="">+ Add a line…</option><option v-for="t in importTaxes.filter(t=>!eCost.parts.some(p=>p.code===t.code))" :key="t.code" :value="t.code">{{t.code}} — {{t.name}}</option></select><span v-else></span>
+              <span class="notice-total" style="font-size:13px">Total <b class="mn">{{f(ecPrev.total)}}</b></span>
+            </div>
+          </div>
+          <div class="al al-i notice-split" style="margin:0;font-size:12px" v-if="ecPrev.total">
+            <span v-if="ecPrev.claimTax">{{f(ecPrev.claimTax)}} to the tax account (claimable). </span><span v-if="ecPrev.landed">{{f(ecPrev.landed)}} goes into the goods' cost.</span>
+          </div>
+          <div class="fl"><label>Description</label><input v-model="eCost.description" class="fc" :placeholder="'Customs assessment'+(eCost.notice.assessmentRef?' '+eCost.notice.assessmentRef:'')"/></div>
+          <div style="font-size:11px;color:var(--tx3)">Change the list of taxes in Setup → Tax Rates → Import taxes. <a href="#" style="color:var(--blue,#5aa9ff)" @click.prevent="eCost.mode='single'">Just one tax instead</a></div>
+        </template>
+        <template v-else>
+        <div v-if="eCost.kind==='tax'&&importTaxes.length" style="font-size:12px"><a href="#" style="color:var(--blue,#5aa9ff)" @click.prevent="ecNoticeMode()">🧾 Fill in a Customs assessment notice instead</a></div>
+        <div v-else-if="eCost.kind==='tax'" style="font-size:11px;color:var(--tx3)">To fill in a Customs assessment notice line by line, set up your import taxes in Setup → Tax Rates.</div>
         <div v-if="eCost.kind==='tax'" class="fl"><label>Tax *</label>
           <select v-model="eCost.taxCode" class="fc" @change="ecPickTax"><option value="">— Select —</option><option v-for="t in purchaseTaxes" :key="t.code" :value="t.code">{{t.name}} ({{t.code}})</option></select>
         </div>
@@ -4067,6 +4122,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <select v-model="eCost.claimable" class="fc" @change="eCost.kind==='tax'&&(eCost.addToCost=!eCost.claimable)"><option :value="true">Yes — it goes to the tax account</option><option :value="false">No — it is part of the cost</option></select>
         </div>
         <label v-if="!(eCost.kind==='tax'&&eCost.claimable)" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" v-model="eCost.addToCost"/> Add to product cost</label>
+        </template>
         <div class="fr">
           <div class="fl" v-if="eCost.kind==='cost'"><label>Cost account</label>
             <select v-model="eCost.costAccount" class="fc"><option v-for="a in ledgerAccs.filter(a=>a.active!==false&&a.type==='expense')" :key="a._id" :value="a.name">{{a.name}}</option><option v-if="!ledgerAccs.some(a=>a.name===eCost.costAccount)" :value="eCost.costAccount">{{eCost.costAccount}}</option></select>
