@@ -8,6 +8,7 @@ const Ledger = require('../models/Ledger');
 const CashAccount = require('../models/CashAccount');
 const LedgerAccount = require('../models/LedgerAccount');
 const Cheque = require('../models/Cheque');
+const CustomerReceipt = require('../models/CustomerReceipt');
 const BankStatementLine = require('../models/BankStatementLine');
 const escapeRegex = require('../utils/escapeRegex');
 const { postJournal, deleteJournal } = require('../utils/journal');
@@ -360,9 +361,13 @@ router.get('/accounts/:id/statement', async (req, res) => {
     //              one supplier transfer over several POs: saved together (same description, within 3 s)
     const at = e => new Date(e.createdAt || e.date).getTime();
     const isOverpayAdv = e => e.sourceType === 'receipt' && /^Overpayment on /.test(e.description || '');
+    // A receipt's opening-balance part is saved under the receipt's number (utils/customerOpening.js): same receipt
+    const openRefs = [...new Set(entries.filter(e => e.sourceType === 'customer' && e.narration === 'opening-payment' && e.reference).map(e => e.reference))];
+    const rcByNo = new Map(openRefs.length ? (await CustomerReceipt.find({ receiptNo: { $in: openRefs } }).select('receiptNo').lean()).map(r => [r.receiptNo, String(r._id)]) : []);
     const groupKey = e => {
       const nar = e.narration || '', dir = (e.debit || 0) > 0 ? 'in' : 'out';
       if (e.moneyId) return dir + '|m:' + e.moneyId;
+      if (e.sourceType === 'customer' && nar === 'opening-payment' && rcByNo.has(e.reference)) return dir + '|rc:' + rcByNo.get(e.reference);
       if (e.sourceType === 'invoice' && /^receipt:/.test(nar)) return dir + '|rc:' + nar.slice(8);
       if (e.sourceType === 'receipt' && !isOverpayAdv(e)) return dir + '|rc:' + e.sourceId;
       if (e.sourceType === 'purchase' && /^stage:/.test(nar) && e.createdAt)
@@ -389,7 +394,7 @@ router.get('/accounts/:id/statement', async (req, res) => {
     let bal = opening;
     const rows = lines.map(l => {
       if (l.parts.length > 1) {
-        const refs = [...new Set(l.parts.map(x => x.reference).filter(Boolean))];
+        const refs = [...new Set(l.parts.map(x => x.sourceType === 'customer' ? 'opening balance' : x.reference).filter(Boolean))];
         l.description = `${l.debit > 0 ? 'Received' : 'Paid'} — ${refs.join(', ') || l.parts[0].description} (${l.parts.length} parts)`;
         l.reference = refs.join(', '); l.grouped = true;
       } else delete l.parts;
