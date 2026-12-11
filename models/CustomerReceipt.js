@@ -16,7 +16,9 @@ const allocationSchema = new mongoose.Schema({
 }, { _id: false });
 
 const moneySchema = {
-  paymentMode: { type: String, enum: ['cash', 'bank', 'advance', 'cheque', 'linked'] },   // linked = bank money linked from Banking → To link
+  // linked = bank money linked from Banking → To link. Refunds on a credit note can also be:
+  //   credit = kept as the customer's credit (advance) · bill = used on another of their bills
+  paymentMode: { type: String, enum: ['cash', 'bank', 'advance', 'cheque', 'linked', 'credit', 'bill'] },
   cashAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'CashAccount' },
   bankAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'BankAccount' },
   accountName: { type: String, default: '' },
@@ -25,7 +27,7 @@ const moneySchema = {
 const customerReceiptSchema = new mongoose.Schema({
   receiptNo:    { type: String, required: true, unique: true },   // RCPT-0001 / RFND-0001 / HPAY-0001
   kind:         { type: String, enum: ['payment', 'refund', 'payout'], required: true },
-  customer:     { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true },
+  customer:     { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },   // none: a walk-in customer's refund (credit note)
   customerName: { type: String, default: '' },
   date:         { type: Date, required: true },
   amount:       { type: Number, required: true },   // received (payment) or paid out (refund)
@@ -48,9 +50,14 @@ const customerReceiptSchema = new mongoose.Schema({
   overpayOf:    { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
   // Bank money recorded first and linked to this customer later (Banking → To link): undone from there
   bankReceipt:  { type: mongoose.Schema.Types.ObjectId, ref: 'BankReceipt' },
+  // Refund of a credit note (Accounts → Credit Notes): which one, and for paymentMode 'bill' the bill it went to
+  creditNote:   { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' },
+  creditNoteNo: { type: String, default: '' },
+  appliedTo:    { invoice: { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice' }, invoiceNo: { type: String, default: '' } },
 }, { timestamps: true });
 
 customerReceiptSchema.index({ customer: 1, date: -1 });
 customerReceiptSchema.index({ 'allocations.invoice': 1 });
+customerReceiptSchema.index({ creditNote: 1 });
 
 module.exports = mongoose.model('CustomerReceipt', customerReceiptSchema);

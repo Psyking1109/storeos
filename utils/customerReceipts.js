@@ -382,6 +382,143 @@ async function recordRefund(customerId, body) {
   return rc;
 }
 
+// ── Credit notes (Accounts → Credit Notes) ──────────────────────────────────────────────────────────
+// A return on a bill that was paid leaves credit on the bill (its balance below zero). That credit goes back
+// to the customer one of these ways, each a refund receipt (RFND-) linked to the credit note:
+//   cash / bank   Dr Accounts Receivable / Cr the till / bank                 (as a refund from Customers → Payment)
+//   cheque        Dr Accounts Receivable / Cr Cheques Payable, and our cheque on the Cheques page (postedBy
+//                 'refund'); it hits the bank when it clears; cancelled / bounced: the credit is back (refundChequeBack)
+//   credit        kept as their credit: the bill's credit moves to Customer.advance (no money moves, nothing posted)
+//   bill          used on another of their bills: that bill is paid with it (nothing posted: AR on both sides)
+// A walk-in customer has no account, so only cash, bank or cheque.
+const PAYB = 'Cheques Payable';
+
+// The figures of each credit note, from its refunds and the bill it is for (two queries for the whole list)
+async function creditNoteFigures(asked) {
+  const billIds = [...new Set(asked.map(c => String(c.creditNoteFor || '')).filter(Boolean))];
+  // every credit note on those bills counts, even ones a filter left out
+  const cns = [...asked.filter(c => !c.creditNoteFor), ...(billIds.length ? await Invoice.find({ type: 'credit_note', creditNoteFor: { $in: billIds } }).lean() : [])];
+  const ids = cns.map(c => c._id);
+  const bills = new Map((await Invoice.find({ _id: { $in: billIds } }).select('invoiceNo total paid credited balance customer').lean()).map(b => [String(b._id), b]));
+  const rcs = await CustomerReceipt.find({ creditNote: { $in: ids } }).select('creditNote amount bounced').lean();
+  // Several credit notes on one bill share its credit. The newest return is the one that went past what was
+  // still owed, so the credit is due on it first
+  const left = new Map([...bills].map(([k, b]) => [k, Math.max(0, r2(-b.balance))]));
+  const sorted = [...cns].sort((a, b) => new Date(b.date) - new Date(a.date) || String(b._id).localeCompare(String(a._id)));
+  const out = new Map();
+  for (const cn of sorted) {
+    const refunded = r2(rcs.filter(r => String(r.creditNote) === String(cn._id) && !r.bounced).reduce((s, r) => s + r.amount, 0));
+    const k = String(cn.creditNoteFor || '');
+    const due = Math.max(0, r2(Math.min(r2(cn.total - refunded), left.get(k) || 0)));
+    if (left.has(k)) left.set(k, r2(left.get(k) - due));
+    const b = bills.get(k);
+    out.set(String(cn._id), { refunded, due, offBill: Math.max(0, r2(cn.total - refunded - due)),
+      bill: b ? { _id: b._id, invoiceNo: b.invoiceNo, total: r2(b.total), paid: r2(b.paid), credited: r2(b.credited), balance: r2(b.balance) } : null,
+      status: due > EPS ? 'due' : refunded > EPS ? 'refunded' : 'offbill' });
+  }
+  return asked.map(cn => ({ ...(cn.toObject ? cn.toObject() : cn), ...out.get(String(cn._id)) }));
+}
+
+// One credit note's figures (its bill's other credit notes count)
+async function creditNoteState(cn) {
+  return (await creditNoteFigures([cn]))[0];
+}
+
+// body: { date, amount, paymentMode: cash | bank | cheque | credit | bill, cashAccount, bankAccount,
+//         chequeNo, chequeDate (cheque), invoice (bill), reference, note }
+async function refundCreditNote(cnId, body) {
+  if (!mongoose.isValidObjectId(cnId)) fail('Invalid ID format');
+  const cn = await Invoice.findById(cnId);
+  if (!cn || cn.type !== 'credit_note') fail('Credit note not found', 404);
+  const bill = cn.creditNoteFor ? await Invoice.findById(cn.creditNoteFor) : null;
+  if (!bill) fail(`The bill ${cn.creditNoteForNo || ''} this credit note is for was not found`);
+  const st = await creditNoteState(cn);
+  if (!(st.due > EPS)) fail(`Nothing is due to refund on ${cn.invoiceNo}: ${st.refunded > EPS ? 'it has been refunded' : `it was taken off what was still owed on ${bill.invoiceNo}`}`);
+  const amount = r2(body.amount);
+  if (!(amount > 0)) fail('Enter the amount to refund');
+  if (amount > st.due + EPS) fail(`Only ${st.due.toFixed(2)} is due to refund on ${cn.invoiceNo}`);
+  const date = parseDate(body.date);
+  const mode = body.paymentMode;
+  const c = bill.customer ? await Customer.findById(bill.customer) : null;
+  const name = c ? c.name : (bill.customerName || 'Walk-in Customer');
+  if (['credit', 'bill'].includes(mode) && !c) fail('A walk-in customer has no account: refund in cash, by bank transfer or by cheque');
+  let money = null, target = null, extra = {};
+  if (mode === 'cash' || mode === 'bank') money = await moneyAccount(body, 'the refund');
+  else if (mode === 'cheque') {
+    const chequeNo = String(body.chequeNo || '').trim();
+    if (!chequeNo) fail('Enter the cheque number');
+    const chequeDate = body.chequeDate ? new Date(body.chequeDate) : date;
+    if (isNaN(chequeDate)) fail('Cheque date is not valid');
+    const bank = mongoose.isValidObjectId(body.bankAccount) ? await BankAccount.findById(body.bankAccount) : null;
+    if (!bank) fail('Select the bank account the cheque is drawn on');
+    money = { mode: 'cheque', acc: null, name: PAYB, type: 'cheque', cheque: { chequeNo, chequeDate, bank } };
+  } else if (mode === 'bill') {
+    if (!mongoose.isValidObjectId(body.invoice)) fail('Pick the bill to use it on');
+    target = await Invoice.findById(body.invoice);
+    if (!target || target.type !== 'invoice' || String(target.customer) !== String(c._id)) fail('That bill is not one of this customer\'s invoices');
+    if (String(target._id) === String(bill._id)) fail('Pick another bill');
+    if (!(r2(target.balance) > EPS)) fail(`${target.invoiceNo} has nothing left to pay`);
+    if (amount > r2(target.balance) + EPS) fail(`Only ${r2(target.balance).toFixed(2)} is left to pay on ${target.invoiceNo}`);
+    extra = { appliedTo: { invoice: target._id, invoiceNo: target.invoiceNo } };
+  } else if (mode !== 'credit') fail('Choose how to refund: cash, bank, cheque, keep as their credit, or use on another bill');
+
+  const how = mode === 'credit' ? { paymentMode: 'credit', accountName: 'Kept as their credit' }
+    : mode === 'bill' ? { paymentMode: 'bill', accountName: `Used on ${target.invoiceNo}` }
+    : mode === 'cheque' ? { paymentMode: 'cheque', bankAccount: money.cheque.bank._id, accountName: `Cheque #${money.cheque.chequeNo} (${money.cheque.bank.name})` }
+    : moneyFields(money);
+  const part = { kind: 'invoice', invoice: bill._id, invoiceNo: bill.invoiceNo, amount };
+  const rc = await CustomerReceipt.create({ receiptNo: await nextNo('refund'), kind: 'refund', customer: c ? c._id : undefined, customerName: name,
+    date, amount, ...how, reference: String(body.reference || '').trim(), note: String(body.note || '').trim(),
+    allocations: [part], change: { amount: 0 }, advance: 0, creditNote: cn._id, creditNoteNo: cn.invoiceNo, ...extra });
+  try {
+    if (money) {
+      await postInvoicePart(rc, part, money, -1, date);
+      await Ledger.updateMany({ sourceType: 'invoice', sourceId: bill._id, narration: `receipt:${rc._id}` },
+        { $set: { reference: cn.invoiceNo, description: `Refund ${cn.invoiceNo} (return on ${bill.invoiceNo}) — ${name} (${rc.receiptNo}${mode === 'cheque' ? ', cheque #' + money.cheque.chequeNo : ''})` } });
+      if (mode === 'cheque') {
+        const ch = money.cheque;
+        const chq = await Cheque.create({ chequeNo: ch.chequeNo, direction: 'issued', amount, date, dueDate: ch.chequeDate, party: name, partyId: c ? c._id : undefined,
+          account: ch.bank._id, accountName: ch.bank.name, reference: cn.invoiceNo, status: 'pending', postedBy: 'refund',
+          contraAccount: AR.account, contraType: AR.accountType, notes: `receipt:${rc._id}`,
+          history: [{ date: new Date(), action: 'created', note: `Refund ${rc.receiptNo} on credit note ${cn.invoiceNo}` }] });
+        rc.cheque = chq._id; rc.chequeNo = ch.chequeNo;
+      }
+    } else {
+      // No money moves: the credit on the bill goes to their advance, or pays the other bill
+      if (mode === 'bill') { target.paid = r2((target.paid || 0) + amount); await target.save(); }
+      else await Customer.updateOne({ _id: c._id }, { $inc: { advance: amount } });
+      try { bill.paid = r2((bill.paid || 0) - amount); await bill.save(); }
+      catch (e) {
+        if (mode === 'bill') { target.paid = r2((target.paid || 0) - amount); await target.save(); }
+        else await Customer.updateOne({ _id: c._id }, { $inc: { advance: -amount } });
+        await CustomerReceipt.deleteOne({ _id: rc._id });
+        throw e;
+      }
+    }
+  } catch (e) {
+    if (money) await undoReceipt(rc, { force: true }).catch(() => {});
+    else await CustomerReceipt.deleteOne({ _id: rc._id }).catch(() => {});
+    throw e;
+  }
+  await rc.save();
+  return rc;
+}
+
+// Our refund cheque was cancelled / bounced before it cleared (routes/cheques.js has posted Dr Cheques Payable /
+// Cr Accounts Receivable): the credit is back on the bill, the customer is owed it again. The receipt stays, marked.
+async function refundChequeBack(chq) {
+  const rc = await CustomerReceipt.findOne({ cheque: chq._id, kind: 'refund' });
+  if (!rc || rc.bounced) return;
+  for (const part of rc.allocations || []) {
+    if (part.kind !== 'invoice') continue;
+    const inv = await Invoice.findById(part.invoice);
+    if (inv) { inv.paid = r2((inv.paid || 0) + part.amount); await inv.save(); }
+    if (rc.customer) await Customer.updateOne({ _id: rc.customer }, { $inc: { balance: -part.amount } });
+  }
+  rc.bounced = true;
+  await rc.save();
+}
+
 // Money held for their charges, paid out for that use.
 // body: { date, amount, paymentMode, cashAccount, bankAccount, paidTo, heldFor (what for), reference, note }
 async function recordPayout(customerId, body) {
@@ -414,6 +551,9 @@ async function reverseMoney(rows) {
 // Undo a receipt: bills, customer balance and advance, tills / banks and the books all go back
 async function undoReceipt(rc, opts = {}) {
   if (rc.bankReceipt && !opts.fromLink && !opts.force) fail('This came from bank money linked to the customer. Undo it in Banking → To link.');
+  if (rc.kind === 'refund' && (rc.paymentMode === 'credit' || rc.paymentMode === 'bill')) return undoMovedCredit(rc, opts);
+  if (rc.kind === 'refund' && rc.bounced && !opts.force)
+    fail(`Cheque #${rc.chequeNo} of this refund was cancelled or bounced, so the credit is already back on the bill. It stays in the history.`);
   const fromAdvance = rc.paymentMode === 'advance';
   if (rc.cheque && !opts.force) {
     if (rc.bounced) fail(`Cheque #${rc.chequeNo} of this receipt bounced or came back, so its bills are already unpaid again. It stays in History.`);
@@ -464,6 +604,24 @@ async function undoReceipt(rc, opts = {}) {
   await CustomerReceipt.deleteOne({ _id: rc._id });
 }
 
+// A credit-note refund kept as their credit, or used on another bill: put the credit back on the bill
+async function undoMovedCredit(rc, opts = {}) {
+  const amt = r2(rc.amount);
+  const part = (rc.allocations || [])[0];
+  const posted = part && (await Invoice.exists({ _id: part.invoice }));
+  if (rc.paymentMode === 'credit') {
+    const c = rc.customer ? await Customer.findById(rc.customer) : null;
+    if (c && !opts.force && r2(c.advance) < amt - EPS)
+      fail(`${amt.toFixed(2)} was kept as ${c.name}'s credit and some of it has been used since. Undo the payment that used it first.`);
+    if (c) await Customer.updateOne({ _id: c._id }, { $inc: { advance: -amt } });
+  } else if (rc.appliedTo && rc.appliedTo.invoice) {
+    const t = await Invoice.findById(rc.appliedTo.invoice);
+    if (t) { t.paid = r2((t.paid || 0) - amt); await t.save(); }
+  }
+  if (posted) { const inv = await Invoice.findById(part.invoice); inv.paid = r2((inv.paid || 0) + amt); await inv.save(); }
+  await CustomerReceipt.deleteOne({ _id: rc._id });
+}
+
 async function deleteReceipt(customerId, receiptId) {
   if (!mongoose.isValidObjectId(receiptId)) fail('Invalid ID format');
   const rc = await CustomerReceipt.findById(receiptId);
@@ -494,4 +652,4 @@ async function chequeReturned(chq) {
 
 const listReceipts = customerId => CustomerReceipt.find({ customer: customerId }).sort({ date: -1, createdAt: -1 }).lean();
 
-module.exports = { undoReceipt, openItems, recordPayment, recordMultiPayment, recordRefund, recordPayout, deleteReceipt, listReceipts, chequeReturned };
+module.exports = { creditNoteFigures, creditNoteState, refundCreditNote, refundChequeBack, undoReceipt, openItems, recordPayment, recordMultiPayment, recordRefund, recordPayout, deleteReceipt, listReceipts, chequeReturned };

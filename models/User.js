@@ -29,6 +29,7 @@ const userSchema = new mongoose.Schema({
     expenses:           { type: Boolean },
     banking:            { type: Boolean },
     cheques:            { type: Boolean },
+    creditNotes:        { type: Boolean },
     ledger:             { type: Boolean },
     chartOfAccounts:    { type: Boolean },
     trialBalance:       { type: Boolean },

@@ -9,7 +9,7 @@ const Supplier = require('../models/Supplier');
 const Invoice = require('../models/Invoice');
 const Purchase = require('../models/Purchase');
 const LedgerAccount = require('../models/LedgerAccount');
-const { chequeReturned } = require('../utils/customerReceipts');
+const { chequeReturned, refundChequeBack } = require('../utils/customerReceipts');
 
 // ── Cheque lifecycle and the books ─────────────────────────────────────────
 // Received:  in hand   Dr Cheques Receivable / Cr AR (or chosen account)
@@ -245,7 +245,8 @@ router.patch('/:id/status', async (req, res) => {
           { account: contra.account, accountType: contra.accountType, debit: 0, credit: chq.amount },
         ]);
         if (chq.postedBy === 'held') await chequeBack(chq);   // paid out held money: it is held again
-        if (settlesParty) {
+        if (chq.postedBy === 'refund') await refundChequeBack(chq);   // a credit-note refund: the credit is back on the bill
+        else if (settlesParty) {
           // Re-open the PO balance; the stage removal and supplier balance must move together
           await dropPurchaseStage(chq.purchase, chq._id);
           await adjustParty(chq, chq.amount);

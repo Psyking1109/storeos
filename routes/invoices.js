@@ -839,6 +839,14 @@ router.get('/:id/payments', requirePermission('invoices'), async (req, res) => {
         out.push({ kind: 'bankrcpt', date: r.date, amount: r.credit, how: br ? 'bank money ' + br.bankName : 'bank money', ref: br ? br.receiptNo : '', where: 'Banking → To link' });
       }
     }
+    // money given back on a credit note (Accounts → Credit Notes)
+    for (const rc of await CustomerReceipt.find({ kind: 'refund', creditNote: { $ne: null }, 'allocations.invoice': inv._id }).lean())
+      for (const a of rc.allocations || []) if (a.kind === 'invoice' && String(a.invoice) === String(inv._id))
+        out.push({ kind: 'refund', date: rc.date, amount: a.amount, how: rc.accountName || rc.paymentMode, ref: `${rc.receiptNo} · ${rc.creditNoteNo}`,
+          bounced: !!rc.bounced, where: 'Accounts → Credit Notes' });
+    // paid with credit from another bill's credit note (no ledger row)
+    for (const rc of await CustomerReceipt.find({ paymentMode: 'bill', 'appliedTo.invoice': inv._id }).lean())
+      out.push({ kind: 'receipt', date: rc.date, amount: rc.amount, how: `credit from ${rc.creditNoteNo}`, ref: rc.receiptNo, where: 'Accounts → Credit Notes' });
     // paid from the customer's advance credit (no ledger row)
     for (const rc of await CustomerReceipt.find({ paymentMode: 'advance', 'allocations.invoice': inv._id }).lean())
       for (const a of rc.allocations || []) if (a.kind === 'invoice' && String(a.invoice) === String(inv._id))
@@ -1072,8 +1080,10 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
     if (inv.type === 'invoice') {
       if (await Invoice.exists({ creditNoteFor: inv._id }))
         return res.status(400).json({ error: 'This invoice has credit notes. Delete those first.' });
-      const rcpt = await CustomerReceipt.findOne({ 'allocations.invoice': inv._id }).select('receiptNo');
-      if (rcpt) return res.status(400).json({ error: `Receipt ${rcpt.receiptNo} paid or refunded part of this invoice. Undo it first (Customers → Payment → History).` });
+      const rcpt = await CustomerReceipt.findOne({ 'allocations.invoice': inv._id }).select('receiptNo creditNoteNo');
+      if (rcpt) return res.status(400).json({ error: `Receipt ${rcpt.receiptNo} paid or refunded part of this invoice. Undo it first (${rcpt.creditNoteNo ? 'Accounts → Credit Notes → ' + rcpt.creditNoteNo : 'Customers → Payment → History'}).` });
+      const fromCn = await CustomerReceipt.findOne({ 'appliedTo.invoice': inv._id }).select('receiptNo creditNoteNo');
+      if (fromCn) return res.status(400).json({ error: `Credit from ${fromCn.creditNoteNo} (${fromCn.receiptNo}) paid part of this invoice. Undo it first (Accounts → Credit Notes → ${fromCn.creditNoteNo}).` });
       const brc = await BankReceipt.findOne({ 'links.invoice': inv._id }).select('receiptNo');
       if (brc) return res.status(400).json({ error: `Bank money ${brc.receiptNo} is linked to this invoice. Undo that link first (Banking → To link).` });
       if (await BankStatementLine.exists({ 'matches.refId': inv._id }))
@@ -1100,6 +1110,9 @@ router.delete('/:id', requirePermission('invoices', 'proformas'), async (req, re
     }
 
     if (inv.type === 'credit_note') {
+      const rf = await CustomerReceipt.findOne({ creditNote: inv._id, bounced: { $ne: true } }).select('receiptNo');
+      if (rf) return res.status(400).json({ error: `Refund ${rf.receiptNo} was made on this credit note. Undo it first (Accounts → Credit Notes).` });
+      await CustomerReceipt.deleteMany({ creditNote: inv._id, bounced: true });   // cheques that came back: nothing left to undo
       // Put the return back onto the original invoice
       const orig = inv.creditNoteFor ? await Invoice.findById(inv.creditNoteFor) : null;
       if (orig) {

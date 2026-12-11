@@ -212,6 +212,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
     <div class="ni" v-if="perm('expenses')" :class="{active:pg==='exp'}"  @click="pg='exp'"><span class="ic">💸</span>Expenses</div>
     <div class="ni" v-if="perm('banking')" :class="{active:pg==='bank'||pg==='recon'}" @click="pg='bank'"><span class="ic">🏦</span>Banking</div>
     <div class="ni" v-if="perm('cheques')" :class="{active:pg==='chq'}"  @click="pg='chq'"><span class="ic">🧾</span>Cheques<span v-if="pendChq>0" class="nbadge">{{pendChq}}</span></div>
+    <div class="ni" v-if="perm('creditNotes')" :class="{active:pg==='cn'}" @click="pg='cn'"><span class="ic">↩️</span>Credit Notes</div>
     <div class="ni" v-if="perm('ledger')" :class="{active:pg==='led'}"  @click="pg='led'"><span class="ic">📒</span>Ledger</div>
     <div class="ni" v-if="perm('chartOfAccounts')" :class="{active:pg==='laccs'}" @click="pg='laccs';loadLedgerAccs()"><span class="ic">📋</span>Chart of Accounts</div>
     <div class="ni" v-if="perm('trialBalance')" :class="{active:pg==='tbal'}"  @click="pg='tbal';loadTrialBalance()"><span class="ic">⚖️</span>Trial Balance</div>
@@ -904,6 +905,43 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 </template>
 
 <!-- CHEQUES -->
+<template v-if="pg==='cn'">
+  <div class="topbar"><h2>Credit Notes</h2>
+    <div class="tba">
+      <input v-model="cnF.search" @input="cnSearch" class="fc" style="width:230px" placeholder="Credit note, bill no or customer"/>
+      <select v-model="cnF.status" @change="loadCns" class="fc" style="width:170px"><option value="">All</option><option value="due">Refund due</option><option value="refunded">Refunded</option><option value="offbill">Taken off the bill</option></select>
+      <input v-model="cnF.from" @change="loadCns" type="date" class="fc" style="width:140px" title="From"/>
+      <input v-model="cnF.to" @change="loadCns" type="date" class="fc" style="width:140px" title="To"/>
+    </div>
+  </div>
+  <div class="content">
+    <div class="sg cn-tot" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
+      <div class="sc b"><div class="sl">Credit notes ({{cnTot.count||0}})</div><div class="sv sm cb2">{{f(cnTot.total||0)}}</div></div>
+      <div class="sc r"><div class="sl">Refund due</div><div class="sv sm cr">{{f(cnTot.due||0)}}</div></div>
+      <div class="sc g"><div class="sl">Refunded</div><div class="sv sm cg">{{f(cnTot.refunded||0)}}</div></div>
+      <div class="sc p"><div class="sl">Taken off bills</div><div class="sv sm cp">{{f(cnTot.offBill||0)}}</div><div style="font-size:10px;color:var(--tx3);margin-top:2px">returns on bills not yet paid in full</div></div>
+    </div>
+    <div class="card"><div class="tw"><table class="cn-list">
+      <thead><tr><th>Credit note</th><th>Date</th><th>For bill</th><th>Customer</th><th>Reason</th><th style="text-align:right">Amount</th><th style="text-align:right">Refunded</th><th style="text-align:right">Refund due</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        <tr v-for="c in cns" :key="c._id">
+          <td><span class="mn fw cr" style="cursor:pointer;text-decoration:underline;text-underline-offset:3px" @click="openCn(c)">{{c.invoiceNo}}</span></td>
+          <td class="mn cm">{{fd(c.date)}}</td>
+          <td class="mn ca">{{c.creditNoteForNo||'—'}}</td>
+          <td style="color:var(--txt)">{{c.customerName||'Walk-in Customer'}}</td>
+          <td class="cm" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="c.returnReason">{{c.returnReason||'—'}}</td>
+          <td class="mn fw" style="text-align:right">{{f(c.total)}}</td>
+          <td class="mn" style="text-align:right" :class="c.refunded?'cg':'cm'">{{f(c.refunded||0)}}</td>
+          <td class="mn fw" style="text-align:right" :class="c.due?'cr':'cm'">{{f(c.due||0)}}</td>
+          <td><span class="badge" :class="cnSts(c)[1]">{{cnSts(c)[0]}}</span></td>
+          <td><div class="fx g6"><button class="btn btn-o btn-sm" @click="openCn(c)">View</button><button v-if="c.due>0" class="btn btn-p btn-sm" @click="openCn(c).then(openCnRefund)">Refund</button></div></td>
+        </tr>
+        <tr v-if="!cns.length"><td colspan="10" class="cm tc" style="padding:24px">No credit notes{{cnF.search||cnF.status||cnF.from||cnF.to?' match these filters':' yet — make one with Return on a bill (Invoices)'}}</td></tr>
+      </tbody>
+    </table></div></div>
+  </div>
+</template>
+
 <template v-if="pg==='chq'">
   <div class="topbar"><h2>Cheques</h2>
     <div class="tba">
@@ -4267,10 +4305,20 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <span style="flex:1">{{p.how}}<span v-if="p.ref" class="mn" style="color:var(--tx3)"> · {{p.ref}}</span>
           <span v-if="p.chequeStatus&&p.chequeStatus!=='pending'" class="badge bpend" style="font-size:9px;margin-left:4px">{{p.chequeStatus}}</span>
           <span v-for="a in (p.also||[])" :key="a" style="display:block;font-size:11px;color:var(--tx3)">+ {{a}}</span></span>
-        <span class="mn" style="color:var(--grn)">{{f(p.amount)}}</span>
+        <span class="mn" :style="p.kind==='refund'?(p.bounced?'color:var(--tx3);text-decoration:line-through':'color:var(--red)'):'color:var(--grn)'">{{p.kind==='refund'?'refunded − ':''}}{{f(p.amount)}}</span>
         <button v-if="p.kind==='invoice'&&p.undoable&&perm('undoPayments')" class="btn btn-d btn-sm" @click="undoInvPay(p)" title="Undo this payment (a wrong entry)">↩ Undo</button>
         <span v-else-if="p.kind==='invoice'&&!p.undoable" style="font-size:11px;color:var(--tx3)">reverse on Cheques</span>
         <span v-else-if="p.where" style="font-size:11px;color:var(--tx3)">undo in {{p.where}}</span>
+      </div>
+    </div>
+    <!-- Returns on this bill -->
+    <div v-if="billCns.length" class="bill-cns" style="margin-bottom:12px;border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px">
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:6px">Credit notes (returns)</div>
+      <div v-for="c in billCns" :key="c._id" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:3px 0">
+        <span class="mn cm" style="font-size:11px;width:84px">{{fd(c.date)}}</span>
+        <a href="#" class="mn cr" style="flex:1;color:var(--red)" @click.prevent="openCnFromBill(c)">{{c.invoiceNo}}</a>
+        <span class="badge" :class="cnSts(c)[1]" style="font-size:9px">{{cnSts(c)[0]+(c.status==='due'?' · '+f(c.due):'')}}</span>
+        <span class="mn" style="color:var(--red)">− {{f(c.total)}}</span>
       </div>
     </div>
     <!-- Changes made after the bill was saved -->
@@ -4306,7 +4354,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <div v-if="invDet.discount" style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:13px"><span style="color:var(--tx2)">Discount</span><span style="font-family:var(--fm);color:var(--red)">({{f(invDet.discount)}})</span></div>
         <div style="display:flex;justify-content:space-between;padding-top:7px;border-top:1px solid var(--brd);font-weight:700"><span>Total</span><span style="font-family:var(--fm);font-size:18px;color:var(--acc)">{{f(invDet.total||0)}}</span></div>
         <div style="display:flex;justify-content:space-between;margin-top:5px;font-size:13px"><span style="color:var(--tx2)">Paid</span><span style="font-family:var(--fm);color:var(--grn)">{{f(invDet.paid||0)}}</span></div>
-        <div style="display:flex;justify-content:space-between;font-size:13px"><span style="color:var(--tx2)">Balance</span><span style="font-family:var(--fm);color:var(--red)">{{f(invDet.balance||0)}}</span></div>
+        <div v-if="invDet.credited>0" style="display:flex;justify-content:space-between;font-size:13px"><span style="color:var(--tx2)">Returned</span><span style="font-family:var(--fm);color:var(--red)">({{f(invDet.credited)}})</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:13px"><span style="color:var(--tx2)">{{invDet.balance<-0.004?'Owed to customer':'Balance'}}</span><span style="font-family:var(--fm);color:var(--red)">{{f(invDet.balance<-0.004?-invDet.balance:(invDet.balance||0))}}</span></div>
         <div v-if="invDet.overpayment&&invDet.overpayment.amount" style="margin-top:6px;padding:5px 8px;border:1px dashed var(--brd2);border-radius:4px;font-size:12px;color:var(--tx2)" title="Not part of this bill and not printed on it">
           Also paid {{f(invDet.overpayment.amount)}} over the bill — {{invDet.overpayment.use==='held'?'held for '+invDet.overpayment.purpose+' (Expenses → Customer money held)':'kept as advance in the customer\'s name'}}</div>
       </div>
@@ -4318,6 +4367,116 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
     <button v-if="invDet.type!=='invoice'&&!invDet.converted" class="btn btn-p" @click="convertToInvoice(invDet)" :disabled="converting">{{converting?'Converting...':'Confirm → Invoice'}}</button>
     <button v-if="invDet.type==='invoice'&&invDet.overallDeliveryStatus!=='fully_delivered'" class="btn btn-p" @click="openDeliveryModal(invDet)">Record Delivery</button>
   </div>
+  </div>
+</div>
+
+<!-- CREDIT NOTE DETAIL -->
+<div class="mo" v-if="mCn&&cnDet" @click.self="mCn=false">
+  <div class="md md-lg cn-det"><div class="mh">
+    <div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3 class="mn cr">{{cnDet.invoiceNo}}</h3>
+        <span class="badge bover" style="font-size:10px">CREDIT NOTE</span>
+        <span class="badge" :class="cnSts(cnDet)[1]">{{cnSts(cnDet)[0]}}</span>
+        <span v-if="cnDet.restocked" class="badge bin" style="font-size:10px">restocked</span>
+      </div>
+      <div style="font-size:12px;color:var(--tx2);margin-top:2px">{{cnDet.customerName||'Walk-in Customer'}} &mdash; {{fd(cnDet.date)}} &mdash; return on
+        <a href="#" class="mn ca" style="color:var(--acc)" @click.prevent="openCnBill">{{cnDet.creditNoteForNo}}</a></div>
+      <div v-if="cnDet.returnReason" style="font-size:12px;color:var(--tx3);margin-top:2px">Reason: {{cnDet.returnReason}}</div>
+    </div>
+    <button class="xbtn" @click="mCn=false">×</button>
+  </div>
+  <div class="mb">
+    <div style="overflow-x:auto;margin-bottom:14px"><table style="width:100%;border-collapse:collapse">
+      <thead><tr style="background:rgba(255,255,255,.04)">
+        <th style="padding:7px 10px;text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);border-bottom:1px solid var(--brd)">Product</th>
+        <th style="padding:7px 10px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);border-bottom:1px solid var(--brd)">Qty returned</th>
+        <th style="padding:7px 10px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);border-bottom:1px solid var(--brd)">Unit price</th>
+        <th style="padding:7px 10px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--org);border-bottom:1px solid var(--brd)">Tax</th>
+        <th style="padding:7px 10px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--acc);border-bottom:1px solid var(--brd)">Total</th>
+      </tr></thead>
+      <tbody><tr v-for="(it,ii) in (cnDet.items||[])" :key="ii">
+        <td style="padding:8px 10px;border-bottom:1px solid var(--brd)">{{it.productName}}<span v-if="cnDet.restocked&&it.restockedQty!==undefined&&it.restockedQty<it.qty" style="font-size:11px;color:var(--tx3)"> · {{it.restockedQty}} back on the shelf</span></td>
+        <td style="padding:8px 10px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm)">{{it.qty}} {{it.unit}}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm)">{{f(it.unitPrice)}}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);color:var(--org)">{{f(it.customerTaxAmount??it.taxAmount??0)}}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);font-weight:700">{{f(it.lineTotal||0)}}</td>
+      </tr></tbody>
+    </table></div>
+    <div style="display:grid;grid-template-columns:1fr 260px;gap:14px" class="cn-grid">
+      <div>
+        <div class="cn-refunds" style="border:1px solid var(--brd2);border-radius:var(--r);padding:8px 10px;margin-bottom:10px">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);margin-bottom:6px">Refunds</div>
+          <div v-for="rf in (cnDet.refunds||[])" :key="rf._id" class="cn-refund" style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:4px 0;border-top:1px solid var(--brd)">
+            <span class="mn cm" style="font-size:11px;width:84px">{{fd(rf.date)}}</span>
+            <span style="flex:1">{{rf.accountName}} <span class="mn" style="color:var(--tx3)">· {{rf.receiptNo}}</span>
+              <span v-if="rf.bounced" class="badge bover" style="font-size:9px;margin-left:4px">cheque came back — credit is due again</span>
+              <span v-if="rf.reference||rf.note" style="display:block;font-size:11px;color:var(--tx3)">{{[rf.reference,rf.note].filter(Boolean).join(' · ')}}</span></span>
+            <span class="mn" :style="rf.bounced?'text-decoration:line-through;color:var(--tx3)':'color:var(--grn)'">{{f(rf.amount)}}</span>
+            <button v-if="!rf.bounced&&perm('undoPayments')" class="btn btn-d btn-sm" @click="undoCnRefund(rf)" title="Undo this refund (a wrong entry)">↩ Undo</button>
+          </div>
+          <div v-if="!(cnDet.refunds||[]).length" style="font-size:12px;color:var(--tx3)">None yet.</div>
+        </div>
+        <div v-if="cnDet.bill" style="font-size:12px;color:var(--tx2);line-height:1.6">
+          Bill {{cnDet.bill.invoiceNo}}: total {{f(cnDet.bill.total)}} · paid {{f(cnDet.bill.paid)}} · returned {{f(cnDet.bill.credited)}} ·
+          <span v-if="cnDet.bill.balance<-0.004" class="cr">customer is owed {{f(-cnDet.bill.balance)}}</span>
+          <span v-else-if="cnDet.bill.balance>0.004">still owes {{f(cnDet.bill.balance)}}</span><span v-else>settled</span>
+        </div>
+      </div>
+      <div class="tb">
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:13px"><span style="color:var(--tx2)">Tax</span><span style="font-family:var(--fm);color:var(--org)">{{f(cnDet.taxAmount||0)}}</span></div>
+        <div style="display:flex;justify-content:space-between;padding-top:7px;border-top:1px solid var(--brd);font-weight:700"><span>Credit note</span><span style="font-family:var(--fm);font-size:18px;color:var(--red)">{{f(cnDet.total||0)}}</span></div>
+        <div v-if="cnDet.offBill>0.004" style="display:flex;justify-content:space-between;margin-top:5px;font-size:13px"><span style="color:var(--tx2)">Taken off the bill</span><span style="font-family:var(--fm)">{{f(cnDet.offBill)}}</span></div>
+        <div style="display:flex;justify-content:space-between;margin-top:5px;font-size:13px"><span style="color:var(--tx2)">Refunded</span><span style="font-family:var(--fm);color:var(--grn)">{{f(cnDet.refunded||0)}}</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700"><span style="color:var(--tx2)">Refund due</span><span class="cn-due" style="font-family:var(--fm)" :style="cnDet.due>0?'color:var(--red)':'color:var(--tx3)'">{{f(cnDet.due||0)}}</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="mf">
+    <button class="btn btn-o" @click="mCn=false">Close</button>
+    <button v-if="perm('deleteInvoices')&&perm('invoices')" class="btn btn-d" @click="delCn">🗑 Delete</button>
+    <button class="btn btn-b" @click="printCn">🖨 Print</button>
+    <button v-if="cnDet.due>0" class="btn btn-p" @click="openCnRefund">Refund {{f(cnDet.due)}}</button>
+  </div>
+  </div>
+</div>
+
+<!-- REFUND A CREDIT NOTE -->
+<div class="mo" v-if="mCnRef&&cnDet" @click.self="mCnRef=false">
+  <div class="md md-sm cn-ref"><div class="mh"><h3>Refund — {{cnDet.invoiceNo}}</h3><button class="xbtn" @click="mCnRef=false">×</button></div>
+    <div class="mb">
+      <div class="al al-i" style="font-size:12px;margin-bottom:12px">{{cnDet.customerName||'Walk-in Customer'}} is owed <b>{{f(cnDet.due)}}</b> for the return on {{cnDet.creditNoteForNo}}.</div>
+      <div class="fl"><label>How it goes back</label>
+        <div class="cn-how" style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <button v-for="(lbl,k) in CN_HOW" :key="k" type="button" class="btn btn-sm" :class="cnRef.paymentMode===k?'btn-p':'btn-o'" @click="cnRef.paymentMode=k"
+            :disabled="(k==='credit'||k==='bill')&&!cnDet.customerAccount||k==='bill'&&!(cnDet.openBills||[]).length"
+            :title="(k==='credit'||k==='bill')&&!cnDet.customerAccount?'A walk-in customer has no account':k==='bill'&&!(cnDet.openBills||[]).length?'No other unpaid bills':''">{{lbl}}</button>
+        </div>
+      </div>
+      <div class="fr">
+        <div class="fl"><label>Amount</label><input v-model.number="cnRef.amount" type="number" step="0.01" min="0" class="fc" style="text-align:right"/></div>
+        <div class="fl"><label>Date</label><input v-model="cnRef.date" type="date" class="fc"/></div>
+      </div>
+      <div v-if="cnRef.paymentMode==='cash'" class="fl"><label>Paid from (cash account)</label>
+        <select v-model="cnRef.cashAccount" class="fc"><option value="">— Select —</option><option v-for="a in cas" :key="a._id" :value="a._id">{{a.name}} ({{f(a.currentBalance)}})</option></select></div>
+      <div v-if="cnRef.paymentMode==='bank'||cnRef.paymentMode==='cheque'" class="fl"><label>{{cnRef.paymentMode==='cheque'?'Drawn on (bank account)':'Paid from (bank account)'}}</label>
+        <select v-model="cnRef.bankAccount" class="fc"><option value="">— Select —</option><option v-for="b in baccs" :key="b._id" :value="b._id">{{b.name}} ({{f(b.currentBalance)}})</option></select></div>
+      <div v-if="cnRef.paymentMode==='cheque'" class="fr">
+        <div class="fl"><label>Cheque no.</label><input v-model="cnRef.chequeNo" class="fc"/></div>
+        <div class="fl"><label>Cheque date</label><input v-model="cnRef.chequeDate" type="date" class="fc"/></div>
+      </div>
+      <div v-if="cnRef.paymentMode==='cheque'" style="font-size:11px;color:var(--tx3);margin:-4px 0 10px">It goes on the Cheques page as our cheque, and comes out of the bank when you mark it cleared. If it is cancelled or bounces, the credit is due again.</div>
+      <div v-if="cnRef.paymentMode==='credit'&&cnDet.customerAccount" style="font-size:12px;color:var(--tx2);margin-bottom:10px">Kept in {{cnDet.customerAccount.name}}'s name as credit (they have {{f(cnDet.customerAccount.advance)}} now). They can use it on a later bill: Customers → Payment → paid from advance.</div>
+      <div v-if="cnRef.paymentMode==='bill'" class="fl"><label>Use it on</label>
+        <select v-model="cnRef.invoice" class="fc"><option v-for="b in (cnDet.openBills||[])" :key="b._id" :value="b._id">{{b.invoiceNo}} · {{fd(b.date)}} · still owes {{f(b.balance)}}</option></select>
+        <div v-if="cnRefTarget&&cnRef.amount>cnRefTarget.balance+0.004" style="font-size:11px;color:var(--red);margin-top:4px">{{cnRefTarget.invoiceNo}} only owes {{f(cnRefTarget.balance)}}</div></div>
+      <div class="fr">
+        <div class="fl"><label>Reference</label><input v-model="cnRef.reference" class="fc" placeholder="optional"/></div>
+        <div class="fl"><label>Note</label><input v-model="cnRef.note" class="fc" placeholder="optional"/></div>
+      </div>
+      <div v-if="cnRefErr" class="al al-d">{{cnRefErr}}</div>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="mCnRef=false">Cancel</button><button class="btn btn-p" @click="saveCnRefund" :disabled="saving">{{saving?'Saving...':'Refund '+f(Number(cnRef.amount)||0)}}</button></div>
   </div>
 </div>
 
@@ -4392,11 +4551,12 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 </div>
               </div>
               <div style="text-align:right">
-                <div style="font-size:32px;font-weight:800;color:#ccc;letter-spacing:-1px">{{printInv.taxInvoice?'TAX INVOICE':'INVOICE'}}</div>
+                <div style="font-size:32px;font-weight:800;color:#ccc;letter-spacing:-1px">{{printTitle(printInv,printInv.taxInvoice?'TAX INVOICE':'INVOICE')}}</div>
                 <div style="font-size:22px;font-weight:700;margin-top:4px" :style="'color:'+printColor">{{printInv.invoiceNo}}</div>
                 <div style="font-size:12px;color:#666;margin-top:6px">
                   <div>Date: <strong>{{fd(printInv.date)}}</strong></div>
                   <div v-if="printInv.dueDate">Due: <strong>{{fd(printInv.dueDate)}}</strong></div>
+                  <div v-if="printInv.type==='credit_note'&&printInv.creditNoteForNo">Against invoice: <strong>{{printInv.creditNoteForNo}}</strong></div>
                 </div>
               </div>
             </div>
@@ -4425,13 +4585,13 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <div style="font-size:11px;color:rgba(255,255,255,.75);margin-top:3px">{{coSettings.address}}</div>
               </div>
               <div style="text-align:right">
-                <div style="font-size:28px;font-weight:800;color:rgba(255,255,255,.3)">{{printInv.taxInvoice?'TAX INVOICE':'INVOICE'}}</div>
+                <div style="font-size:28px;font-weight:800;color:rgba(255,255,255,.3)">{{printTitle(printInv,printInv.taxInvoice?'TAX INVOICE':'INVOICE')}}</div>
                 <div style="font-size:20px;font-weight:700;color:#fff">{{printInv.invoiceNo}}</div>
               </div>
             </div>
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:22px;padding:0 4px">
               <div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#999;margin-bottom:3px">Customer</div><div style="font-weight:700;color:#111">{{printInv.customerName}}</div><div v-if="printInv.customerTin" style="font-size:11px;color:#777">TIN: {{printInv.customerTin}}</div></div>
-              <div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#999;margin-bottom:3px">Invoice Date</div><div style="font-weight:600;color:#111">{{fd(printInv.date)}}</div><div v-if="printInv.dueDate" style="font-size:11px;color:#777">Due: {{fd(printInv.dueDate)}}</div></div>
+              <div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#999;margin-bottom:3px">Invoice Date</div><div style="font-weight:600;color:#111">{{fd(printInv.date)}}</div><div v-if="printInv.dueDate" style="font-size:11px;color:#777">Due: {{fd(printInv.dueDate)}}</div><div v-if="printInv.type==='credit_note'&&printInv.creditNoteForNo" style="font-size:11px;color:#777">Against invoice: {{printInv.creditNoteForNo}}</div></div>
               <div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#999;margin-bottom:3px">Status</div><div style="font-weight:700" :style="printInv.status==='paid'?'color:#27a855':'color:#e05252'">{{printInv.status?.toUpperCase()}}</div></div>
             </div>
           </template>
@@ -4446,9 +4606,10 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 </div>
               </div>
               <div style="text-align:right;padding-top:6px">
-                <div style="font-size:11px;text-transform:uppercase;letter-spacing:2px;color:#999">{{printInv.taxInvoice?'Tax Invoice':'Invoice'}}</div>
+                <div style="font-size:11px;text-transform:uppercase;letter-spacing:2px;color:#999">{{printTitle(printInv,printInv.taxInvoice?'Tax Invoice':'Invoice')}}</div>
                 <div style="font-size:20px;font-weight:800;color:#111;margin-top:4px">{{printInv.invoiceNo}}</div>
                 <div style="font-size:11px;color:#888;margin-top:4px">{{fd(printInv.date)}}</div>
+                <div v-if="printInv.type==='credit_note'&&printInv.creditNoteForNo" style="font-size:11px;color:#888">Against invoice {{printInv.creditNoteForNo}}</div>
               </div>
             </div>
             <div style="display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid #eee;border-bottom:1px solid #eee;margin-bottom:24px">
@@ -4473,19 +4634,19 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                     </template>
                   </td>
                   <td style="padding:14px 16px;vertical-align:middle;text-align:right">
-                    <div style="font-size:23px;font-weight:800;text-transform:uppercase;letter-spacing:1.5px;line-height:1" :style="'color:'+invoiceLayout.accentColor">{{printInv.taxInvoice===false?'INVOICE':'TAX INVOICE'}}</div>
+                    <div style="font-size:23px;font-weight:800;text-transform:uppercase;letter-spacing:1.5px;line-height:1" :style="'color:'+invoiceLayout.accentColor">{{printTitle(printInv,printInv.taxInvoice===false?'INVOICE':'TAX INVOICE')}}</div>
                     <table style="border-collapse:collapse;margin-left:auto;margin-top:10px;font-size:11px">
                       <tr><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">Date of Invoice:</td><td style="padding:2px 0;font-weight:600;white-space:nowrap">{{fd(printInv.date)}}</td></tr>
-                      <tr><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">Tax Invoice No.:</td><td style="padding:2px 0;font-weight:700;font-family:monospace;white-space:nowrap">{{printInv.invoiceNo}}</td></tr>
+                      <tr><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">{{printInv.type==='credit_note'?'Credit Note No.:':'Tax Invoice No.:'}}</td><td style="padding:2px 0;font-weight:700;font-family:monospace;white-space:nowrap">{{printInv.invoiceNo}}</td></tr><tr v-if="printInv.type==='credit_note'&&printInv.creditNoteForNo"><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">Against Invoice:</td><td style="padding:2px 0;font-weight:700;font-family:monospace;white-space:nowrap">{{printInv.creditNoteForNo}}</td></tr>
                     </table>
                   </td>
                 </tr>
                 <tr v-else>
                   <td style="width:48%;padding:14px 16px;vertical-align:middle">
-                    <div style="font-size:23px;font-weight:800;text-transform:uppercase;letter-spacing:1.5px;line-height:1" :style="'color:'+invoiceLayout.accentColor">{{printInv.taxInvoice===false?'INVOICE':'TAX INVOICE'}}</div>
+                    <div style="font-size:23px;font-weight:800;text-transform:uppercase;letter-spacing:1.5px;line-height:1" :style="'color:'+invoiceLayout.accentColor">{{printTitle(printInv,printInv.taxInvoice===false?'INVOICE':'TAX INVOICE')}}</div>
                     <table style="border-collapse:collapse;margin-top:10px;font-size:11px">
                       <tr><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">Date of Invoice:</td><td style="padding:2px 0;font-weight:600;white-space:nowrap">{{fd(printInv.date)}}</td></tr>
-                      <tr><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">Tax Invoice No.:</td><td style="padding:2px 0;font-weight:700;font-family:monospace;white-space:nowrap">{{printInv.invoiceNo}}</td></tr>
+                      <tr><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">{{printInv.type==='credit_note'?'Credit Note No.:':'Tax Invoice No.:'}}</td><td style="padding:2px 0;font-weight:700;font-family:monospace;white-space:nowrap">{{printInv.invoiceNo}}</td></tr><tr v-if="printInv.type==='credit_note'&&printInv.creditNoteForNo"><td style="padding:2px 10px 2px 0;color:#666;white-space:nowrap">Against Invoice:</td><td style="padding:2px 0;font-weight:700;font-family:monospace;white-space:nowrap">{{printInv.creditNoteForNo}}</td></tr>
                     </table>
                   </td>
                   <td style="padding:14px 16px;vertical-align:middle;text-align:right">

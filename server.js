@@ -96,6 +96,7 @@ app.use('/api/settings',       requireAuth, require('./routes/settings'));
 
 // Permission-gated routes
 app.use('/api/invoices',        requireAuth, requirePermission('invoices', 'proformas', 'undelivered'), require('./routes/invoices'));  // finer checks inside
+app.use('/api/credit-notes',    requireAuth, requirePermission('creditNotes'),    require('./routes/creditnotes'));
 app.use('/api/expenses',        requireAuth, requirePermission('expenses'),       require('./routes/expenses'));
 app.use('/api/held-money',      requireAuth, requirePermission('expenses'),       require('./routes/held'));
 app.use('/api/purchases',       requireAuth, requirePermission('purchases'),      require('./routes/purchases'));

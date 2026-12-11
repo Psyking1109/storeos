@@ -17,7 +17,7 @@ function can(r){const o=['viewer','cashier','manager','admin'];return o.indexOf(
 function perm(k){return me.value?.role==='admin'||me.value?.effectivePermissions?.[k]===true;}
 // Page → permission it needs (prof — your own profile — is always allowed)
 const PAGE_PERM={dash:'dashboard',inv:'invoices',pro:'proformas',undel:'undelivered',cust:'customers',po:'purchases',sup:'suppliers',
-  stk:'inventory',cat:'categories',cash:'cashAccounts',exp:'expenses',bank:'banking',recon:'banking',chq:'cheques',led:'ledger',
+  stk:'inventory',cat:'categories',cash:'cashAccounts',exp:'expenses',bank:'banking',recon:'banking',chq:'cheques',cn:'creditNotes',led:'ledger',
   laccs:'chartOfAccounts',tbal:'trialBalance',txacc:'taxAccounts',drpt:'dailyReport',taxr:'taxReport',taxm:'monthlyTax',
   invt:'invoiceSettings',loc:'locations',txrt:'taxRates',usr:'userManagement',cosettings:'companySettings'};
 function canPage(p){const k=PAGE_PERM[p];return !k||perm(k);}
@@ -865,15 +865,15 @@ const PERM_GROUPS=[
   {label:'Sales',keys:[['invoices','Invoices'],['proformas','Proformas'],['undelivered','Undelivered'],['customers','Customers']]},
   {label:'Purchasing',keys:[['purchases','Purchases'],['suppliers','Suppliers']]},
   {label:'Stock',keys:[['inventory','Inventory'],['categories','Categories']]},
-  {label:'Accounts',keys:[['cashAccounts','Cash Accounts'],['expenses','Expenses'],['banking','Banking'],['cheques','Cheques'],['ledger','Ledger'],['chartOfAccounts','Chart of Accounts'],['trialBalance','Trial Balance'],['taxAccounts','Tax Accounts'],['dailyReport','Daily Report'],['taxReport','Tax Report'],['monthlyTax','Monthly Tax']]},
+  {label:'Accounts',keys:[['cashAccounts','Cash Accounts'],['expenses','Expenses'],['banking','Banking'],['cheques','Cheques'],['creditNotes','Credit Notes'],['ledger','Ledger'],['chartOfAccounts','Chart of Accounts'],['trialBalance','Trial Balance'],['taxAccounts','Tax Accounts'],['dailyReport','Daily Report'],['taxReport','Tax Report'],['monthlyTax','Monthly Tax']]},
   {label:'Setup',keys:[['invoiceSettings','Invoice Settings'],['locations','Locations'],['taxRates','Tax Rates'],['userManagement','Users'],['companySettings','Company']]},
   {label:'Edit, delete & undo (only for people you choose)',keys:[['editInvoices','Edit bills (items, prices, taxes)'],['deleteInvoices','Delete bills & credit notes'],['undoPayments','Undo payments & receipts (bills, customers, purchases, transfers, held money, bank matches, tax settlements)'],['canDeleteRecords','Delete entries (cash book, bank, ledger, expenses, cheques)'],['canEditPastEntries','Edit past entries (cash book, ledger)'],['editOpeningBalances','Edit opening balances (cash, bank, customers)'],['deleteMasterData','Delete customers, suppliers, products, categories & accounts']]}
 ];
 const ROLE_DEFAULTS={
-  admin:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:true,locations:true,taxRates:true,userManagement:true,companySettings:true,canDeleteRecords:true,canEditPastEntries:true,editOpeningBalances:true,editInvoices:true,deleteInvoices:true,undoPayments:true,deleteMasterData:true},
-  manager:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:true,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false},
-  cashier:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:true,expenses:false,banking:false,cheques:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false},
-  viewer:{dashboard:true,invoices:false,proformas:false,undelivered:false,customers:false,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:false,expenses:false,banking:false,cheques:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false}
+  admin:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,creditNotes:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:true,locations:true,taxRates:true,userManagement:true,companySettings:true,canDeleteRecords:true,canEditPastEntries:true,editOpeningBalances:true,editInvoices:true,deleteInvoices:true,undoPayments:true,deleteMasterData:true},
+  manager:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:true,suppliers:true,inventory:true,categories:true,cashAccounts:true,expenses:true,banking:true,cheques:true,creditNotes:true,ledger:true,chartOfAccounts:true,trialBalance:true,dailyReport:true,taxReport:true,taxAccounts:true,monthlyTax:true,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:true,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false},
+  cashier:{dashboard:true,invoices:true,proformas:true,undelivered:true,customers:true,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:true,expenses:false,banking:false,cheques:false,creditNotes:true,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false},
+  viewer:{dashboard:true,invoices:false,proformas:false,undelivered:false,customers:false,purchases:false,suppliers:false,inventory:true,categories:true,cashAccounts:false,expenses:false,banking:false,cheques:false,creditNotes:false,ledger:false,chartOfAccounts:false,trialBalance:false,dailyReport:false,taxReport:false,taxAccounts:false,monthlyTax:false,invoiceSettings:false,locations:false,taxRates:false,userManagement:false,companySettings:false,canDeleteRecords:false,canEditPastEntries:false,editOpeningBalances:false,editInvoices:false,deleteInvoices:false,undoPayments:false,deleteMasterData:false}
 };
 function applyRoleDefaults(){eUser.value.permissions={...(ROLE_DEFAULTS[eUser.value.role]||ROLE_DEFAULTS.cashier)};}
 const eBAcc=ref({});const eBTx=ref({});const eChq=ref({});const chqStsData=ref({});
@@ -1104,6 +1104,7 @@ watch(pg,async p=>{
   if(p==='exp'){loadExps();loadHelds();loadExpCats();loadCas();loadBaccs();}
   if(p==='bank'){loadBaccs();loadBTxs();loadBrecs();}
   if(p==='chq'){loadChqs();loadBaccs();}
+  if(p==='cn'){loadCns();loadCas();loadBaccs();}
   if(p==='led'){loadLed();api('GET','/ledger/accounts-list').then(r=>ledAccList.value=r).catch(()=>{});}
   if(p==='drpt')loadRpt();
   if(p==='taxr')loadTaxRpt();
@@ -2122,7 +2123,7 @@ function applyInvTypeTaxesToItems(){applyInvTaxes();}
 
 
 // ── INVOICE DETAIL ─────────────────────────────────────────────────────────
-function openInvDetail(inv){invDet.value={...inv};mInvDetail.value=true;loadInvPays();}
+function openInvDetail(inv){invDet.value={...inv};mInvDetail.value=true;loadInvPays();loadBillCns();}
 // The bill's payments: invoice ones can be undone here; others say where they are undone
 const invPays=ref([]);
 async function loadInvPays(){invPays.value=[];if(!invDet.value||invDet.value.type!=='invoice')return;
@@ -2566,10 +2567,58 @@ async function saveReturn(){
     });
     mReturn.value=false;
     loadInvs();
-    alert('Return processed successfully. Credit note created.');
+    alert('Return processed. Credit note created — see Accounts → Credit Notes'+(perm('creditNotes')?' to refund it if the bill was paid.':'.'));
   }catch(e){mErr.value=e.message;}
   saving.value=false;
 }
+
+// ── CREDIT NOTES (Accounts → Credit Notes) ──────────────────────────────────
+// Every return with its bill and customer, and how its money went back: taken off what was still owed on the
+// bill, or refunded — cash, bank transfer, our cheque, kept as their credit, or used on another of their bills
+const cns=ref([]);const cnTot=ref({});const cnF=ref({search:'',status:'',from:'',to:''});
+async function loadCns(){try{const q=new URLSearchParams();for(const[k,v]of Object.entries(cnF.value))if(v)q.set(k,v);
+  const r=await api('GET','/credit-notes?'+q.toString());cns.value=r.creditNotes||[];cnTot.value=r.totals||{};}catch(e){alert(e.message);}}
+let _cnT=null;function cnSearch(){clearTimeout(_cnT);_cnT=setTimeout(loadCns,300);}
+const CN_STS={due:['Refund due','bover'],refunded:['Refunded','bpaid'],offbill:['Taken off the bill','bpart']};
+const cnSts=c=>CN_STS[c&&c.status]||['—',''];
+const mCn=ref(false);const cnDet=ref(null);
+async function openCn(c){try{cnDet.value=await api('GET','/credit-notes/'+(c&&c._id||c));mCn.value=true;}catch(e){alert(e.message);}}
+// the bill's credit notes, in the bill's detail window
+const billCns=ref([]);
+async function loadBillCns(){billCns.value=[];const d=invDet.value;if(!d||d.type!=='invoice'||!(Number(d.credited)>0)||!perm('creditNotes'))return;
+  try{billCns.value=(await api('GET','/credit-notes?bill='+d._id)).creditNotes||[];}catch(e){}}
+async function openCnFromBill(c){mInvDetail.value=false;await openCn(c);}
+async function openCnBill(){const d=cnDet.value;if(!d||!d.creditNoteFor)return;
+  try{const b=await api('GET','/invoices/'+d.creditNoteFor);mCn.value=false;openInvDetail(b);}catch(e){alert(e.message);}}
+const CN_HOW={cash:'Cash',bank:'Bank transfer',cheque:'Our cheque',credit:'Keep as their credit',bill:'Use on another bill'};
+const mCnRef=ref(false);const cnRef=ref({});const cnRefErr=ref('');
+function openCnRefund(){const d=cnDet.value;if(!d)return;
+  cnRef.value={amount:d.due,date:today,paymentMode:'cash',cashAccount:(cas.value[0]||{})._id||'',bankAccount:(baccs.value[0]||{})._id||'',
+    chequeNo:'',chequeDate:today,invoice:((d.openBills||[])[0]||{})._id||'',reference:'',note:''};
+  cnRefErr.value='';loadCas();loadBaccs();mCnRef.value=true;}
+const cnRefTarget=computed(()=>((cnDet.value&&cnDet.value.openBills)||[]).find(b=>b._id===cnRef.value.invoice)||null);
+async function saveCnRefund(){const r=cnRef.value,d=cnDet.value;cnRefErr.value='';
+  if(!(Number(r.amount)>0)){cnRefErr.value='Enter the amount to refund';return;}
+  if(Number(r.amount)>d.due+0.004){cnRefErr.value='Only '+f(d.due)+' is due to refund';return;}
+  if(r.paymentMode==='cash'&&!r.cashAccount){cnRefErr.value='Select the cash account';return;}
+  if(['bank','cheque'].includes(r.paymentMode)&&!r.bankAccount){cnRefErr.value='Select the bank account';return;}
+  if(r.paymentMode==='cheque'&&!String(r.chequeNo).trim()){cnRefErr.value='Enter the cheque number';return;}
+  if(r.paymentMode==='bill'&&!r.invoice){cnRefErr.value='Pick the bill to use it on';return;}
+  saving.value=true;
+  try{await api('POST','/credit-notes/'+d._id+'/refunds',{...r,amount:Number(r.amount)});mCnRef.value=false;
+    await openCn(d._id);loadCns();loadCas();loadBaccs();}
+  catch(e){cnRefErr.value=e.message;}saving.value=false;}
+async function undoCnRefund(rf){const d=cnDet.value;
+  const back=rf.paymentMode==='credit'?'It comes off '+(rf.customerName||'their')+'\'s credit':rf.paymentMode==='bill'?(rf.appliedTo&&rf.appliedTo.invoiceNo||'The other bill')+' owes it again'
+    :rf.paymentMode==='cheque'?'Cheque #'+rf.chequeNo+' is removed from Cheques':'The money goes back into '+rf.accountName;
+  if(!confirm('Undo refund '+rf.receiptNo+' of '+f(rf.amount)+'?\n\n'+back+', and the credit is back on '+d.creditNoteForNo+' to refund again.'))return;
+  try{await api('DELETE','/credit-notes/'+d._id+'/refunds/'+rf._id);await openCn(d._id);loadCns();loadCas();loadBaccs();}catch(e){alert(e.message);}}
+async function delCn(){const d=cnDet.value;
+  if(!confirm('Delete credit note '+d.invoiceNo+'?\n\nThe return is undone: '+f(d.total)+' goes back onto '+d.creditNoteForNo+(d.restocked?', and the returned stock comes off the shelf again':'')+'.'))return;
+  try{await api('DELETE','/invoices/'+d._id);mCn.value=false;loadCns();}catch(e){alert(e.message);}}
+function printCn(){if(!cnDet.value)return;mCn.value=false;printInvoice({...cnDet.value,taxInvoice:false});}
+// Print titles: a credit note prints as one, with the bill it is for
+const printTitle=(p,tax)=>p&&p.type==='credit_note'?'CREDIT NOTE':tax;
 
 // ── RECONCILIATION ────────────────────────────────────────────────────────
 const reconAccount=ref('');
@@ -2727,6 +2776,7 @@ openBAcc,saveBAcc,delBAcc,openBankInOut,delBankEntry,mCashEntry,eCashEnt,openCas
 openChq,saveChq,qChqSts,saveChqSts,delChq,loadProds,loadPOs,loadChqs,n,pickChqParty,mChqEnd,eEnd,endPOs,openEndorse,loadEndPOs,saveEndorse,reverseEndorse,payChqDate,payChqBank,payChqDrawer,
 openTxRate,saveTxRate,disableTxRate,purchaseTaxes,lcDirect,ecPrev,ecRate,ecCurrency,ecPickKind,ecPickTax,ecSetForeign,lcLabel,mNewAcc,eNewAcc,newAccErr,txAccPick,saveNewAcc,
 txAccs,txAccTo,txSettles,mTxPay,eTxPay,loadTxAccs,txBalLabel,openTxPay,saveTxPay,undoTxSettle,txAccStatement,openInvType,saveInvType,delInvType,mTaxDetail,taxDetailData,openTaxDetail,
+cns,cnTot,cnF,loadCns,cnSearch,cnSts,mCn,cnDet,openCn,billCns,openCnFromBill,openCnBill,CN_HOW,mCnRef,cnRef,cnRefErr,openCnRefund,cnRefTarget,saveCnRefund,undoCnRefund,delCn,printCn,printTitle,
 openLoc,saveLoc,openEditInv,saveEditInv,canEditInv,importTaxes,newImpTax,impTaxErr,loadImportTaxes,addImportTax,saveImportTax,delImportTax,ecNoticeMode,ecAddLine,ecLineClaim,lcParts,openUser,saveUser,disableUser,enableUser,deleteUser,perm,canPage,viewCashLedger,loadCashLedger,cashLedgerAcc,cashLedRows,cashLedFr,cashLedTo,selectedCashRow,mEditCashEntry,eCashEntry,editCashEntry,saveCashEntry,delCashEntry,addTaxToInvType,applyInvTypeTaxConfig,toggleInvTypeTax,
 loadLed,loadAccLed,loadTaxRpt,loadTaxMonthly,loadRpt,expandedRptRows,toggleRptRow,loadInvs,loadExps,prodStockPreview,mCat,eCat,savedCats,pCatFilter,pBrandFilter,brandList,loadBrands,pTrackFilter,prodsShown,mStockSheet,ssOpt,ssBusy,openStockSheet,printStockSheet,downloadStockSheetCsv,mPStmt,pst,pstBalLabel,openPartyStmt,loadPartyStmt,pstWarn,printPartyStmt,downloadPartyStmtCsv,printTbDrill,downloadTbDrillCsv,printDailyReport,printTaxReport,downloadTaxReportCsv,printTaxMonthly,downloadTaxMonthlyCsv,printTxAccs,downloadTxAccsCsv,saveCat,delCat,prodsByCategory,openQuickProd,toggleLooseMode,
 commitSummary,loadCommitSummary,proformaQty,undeliveredQty,onOrderQty,availForSale,mCommitDrill,commitDrillTitle,commitDrillRows,commitDrillKind,openCommitDrill,openCommitDrillDoc,

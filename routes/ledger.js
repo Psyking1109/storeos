@@ -429,7 +429,8 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
     // Debit: what the cheque paid (a supplier's PO, an expense…). Credit: the cheque itself, pending until it
     // is realized at the bank. Neither touches the till, so together they leave the cash in hand as it is.
     // (Customer expenses paid by our cheque have their own lines above.)
-    const ourChqRows = await Ledger.find({ date: df, account: 'Cheques Payable', credit: { $gt: 0 }, sourceType: { $in: ['purchase', 'cheque', 'journal'] } }).lean();
+    const ourChqRows = await Ledger.find({ date: df, account: 'Cheques Payable', credit: { $gt: 0 }, $or: [{ sourceType: { $in: ['purchase', 'cheque', 'journal'] } },
+      { sourceType: 'invoice', narration: /^receipt:/ }] }).lean();   // (invoice: a credit-note refund by our cheque)
     if (ourChqRows.length) {
       const poIds = [...new Set(ourChqRows.filter(r => r.sourceType === 'purchase').map(r => String(r.sourceId)))];
       const pos = poIds.length ? await Purchase.find({ _id: { $in: poIds } }).select('purchaseNo supplierName paymentStages').lean() : [];
@@ -438,6 +439,7 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
       const chqIdOf = async r => {
         if (r.sourceType === 'purchase') { const m = /^stage:(.+)$/.exec(r.narration || ''); const x = m && stageCheque.get(m[1]); return x ? x.cheque : null; }
         if (r.sourceType === 'cheque') return String(r.sourceId);
+        if (r.sourceType === 'invoice') { const c = await Cheque.findOne({ notes: r.narration, direction: 'issued' }).select('_id').lean(); return c ? String(c._id) : null; }
         const c = await Cheque.findOne({ notes: `journal:${r.sourceId}` }).select('_id').lean(); return c ? String(c._id) : null;
       };
       const ids = [];
@@ -450,6 +452,7 @@ router.get('/daily-cash-report', requireAuth, requirePermission('dailyReport'), 
         // what it paid: the other side of the row
         let what;
         if (r.sourceType === 'purchase') what = 'Purchase Payments by Cheque';
+        else if (r.sourceType === 'invoice') what = 'Refunds to Customers by Cheque';
         else {
           const other = await Ledger.findOne({ sourceType: r.sourceType, sourceId: r.sourceId, date: r.date, debit: r.credit, account: { $ne: 'Cheques Payable' } }).select('account').lean();
           what = !other ? 'Paid by Cheque' : other.account === 'Accounts Payable' ? 'Supplier Payments by Cheque' : `${other.account} — paid by cheque`;
