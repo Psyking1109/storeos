@@ -3264,7 +3264,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div v-if="mErr" class="al al-d">{{mErr}}</div>
       <div v-if="nInv.editId" class="al al-w edit-note" style="margin-bottom:10px;font-size:12px">
         Editing a saved {{nInv.type==='proforma'?'proforma':'bill'}}. Items, quantities, prices, taxes, discount and details can change{{nInv.type==='invoice'?'; stock, the books and the customer\'s balance follow':''}}.
-        The customer, date and number stay the same.<span v-if="nInv.type==='invoice'"> Payments stay as they are{{n(nInv.editPaid)>0?' ('+f(nInv.editPaid)+' paid)':''}}: record or undo them from the bill.</span>
+        The customer and number stay the same. Changing the date moves the bill{{nInv.type==='invoice'?' with the payments taken and goods handed over when it was made (till, bank, cheques, Daily Report, stock history); later payments and deliveries keep their own dates':''}}.<span v-if="nInv.type==='invoice'"> Payments stay as they are{{n(nInv.editPaid)>0?' ('+f(nInv.editPaid)+' paid)':''}}: record or undo them from the bill.</span>
       </div>
       <!-- Document Type Selector -->
       <div v-if="!nInv.editId" class="fl" style="margin-bottom:10px">
@@ -3291,7 +3291,8 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
       <div class="fr fr4" style="margin-bottom:10px">
         <div class="fl"><label>Customer</label><select v-model="nInv.customer" @change="onCustChange" class="fc" :disabled="!!nInv.editId"><option value="">Walk-in Customer</option><option v-for="c in custs" :key="c._id" :value="c._id">{{c.name}}</option></select>
           <input v-if="!nInv.customer" v-model="nInv.customerName" class="fc" style="margin-top:5px" placeholder="Walk-in Customer — type a name for this bill" title="Name on this bill only (no customer account is made)" @focus="nInv.customerName==='Walk-in Customer'&&(nInv.customerName='')" @blur="!String(nInv.customerName||'').trim()&&(nInv.customerName='Walk-in Customer')"/></div>
-        <div class="fl"><label>Date</label><input v-model="nInv.date" type="date" class="fc" @change="previewInvNo" :disabled="!!nInv.editId"/></div>
+        <div class="fl"><label>Date</label><input v-model="nInv.date" type="date" class="fc inv-date" @change="onInvDateChange"/>
+          <div v-if="nInv.editId&&nInv.editDate&&nInv.date&&nInv.date!==nInv.editDate" class="date-was" style="font-size:10px;color:var(--org);margin-top:2px">was {{nInv.editDate}}{{nInv.type==='invoice'?' · the sale, payments taken with the bill and goods handed over with it move to the new date':''}}</div></div>
         <div class="fl"><label>Due Date</label><input v-model="nInv.dueDate" type="date" class="fc"/></div>
         <div class="fl"><label>Tax Mode</label><select v-model="nInv.taxInclusive" @change="calcInv" class="fc"><option :value="false">Tax Exclusive</option><option :value="true">Tax Inclusive</option></select></div>
       </div>

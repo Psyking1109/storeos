@@ -1212,6 +1212,7 @@ function onCustChange(){
 let _srchTimer=null;
 // Called from the type and date fields (it gets their change event, not the type): reads the form
 async function previewInvNo(){
+  if(nInv.value&&nInv.value.editId)return;   // a saved bill keeps its number
   if(!nInv.value||nInv.value.type==='proforma'){invNoPreview.value='';return;}
   const typeId=nInv.value.invoiceType;
   try{
@@ -1389,7 +1390,7 @@ async function openEditInv(inv){
   for(const tc of cfg)if(tc.mode==='toggle')toggled[tc.taxCode]=items.some(it=>it.taxLines.some(tl=>tl.taxCode===tc.taxCode));
   nInv.value={...fInv(),editId:x._id,editNo:x.invoiceNo,type:x.type,customer:x.customer&&x.customer._id?x.customer._id:(x.customer||''),customerName:x.customerName,
     customerTin:x.customerTin||'',customerAddress:x.customerAddress||'',customerPhone:x.customerPhone||'',placeOfSupply:x.placeOfSupply||'',
-    dateOfDelivery:d(x.dateOfDelivery),date:d(x.date),dueDate:d(x.dueDate),taxInclusive:!!x.taxInclusive,taxInvoice:!!x.taxInvoice,
+    dateOfDelivery:d(x.dateOfDelivery),date:d(x.date),editDate:d(x.date),dueDate:d(x.dueDate),taxInclusive:!!x.taxInclusive,taxInvoice:!!x.taxInvoice,
     invoiceType:t?t._id:'',invoiceTypeName:x.invoiceTypeName||'',invTypeTaxConfig:cfg,toggledTaxes:toggled,items,discount:x.discount||0,
     paid:x.paid||0,editPaid:x.paid||0,paymentMode:'',notes:x.notes||'',editTotal:x.total||0};
   invNoPreview.value=x.invoiceNo;iSrch.value='';iSrchRes.value=[];
@@ -1397,13 +1398,22 @@ async function openEditInv(inv){
   nInv.value.editFromDetail=mInvDetail.value;mInvDetail.value=false;
   calcInv();loadCusts();mInv.value=true;
 }
+// Editing a bill's date: the due date keeps the same number of days after it
+function onInvDateChange(){
+  const I=nInv.value;if(!I.editId){previewInvNo();return;}
+  const prev=I._prevDate||I.editDate;
+  if(I.date&&prev&&I.dueDate){const shift=Math.round((new Date(I.date)-new Date(prev))/864e5);
+    if(shift){const dd=new Date(I.dueDate);dd.setUTCDate(dd.getUTCDate()+shift);I.dueDate=dd.toISOString().slice(0,10);}}
+  I._prevDate=I.date;
+}
 async function saveEditInv(){
   const I=nInv.value;
+  if(!I.date){mErr.value='Enter the date';return;}
   for(const [k,it] of I.items.entries()){if(!String(it.productName||'').trim()){mErr.value='Line '+(k+1)+': enter the item name';return;}if(!(n(it.qty)>0)){mErr.value=(it.productName||'Line '+(k+1))+': the quantity must be more than 0';return;}}
   if(I.type==='invoice'&&n(I.total)<n(I.editPaid)-0.004){mErr.value=f(I.editPaid)+' is already paid on this bill, more than the new total '+f(I.total)+'. Undo a payment first (open the bill → Payments), then edit.';return;}
   const keep=['_id','product','productName','sku','qty','unit','unitPrice','looseMode','location','locationName','taxLines'];
   const body={items:I.items.map(it=>Object.fromEntries(keep.filter(k=>it[k]!==undefined).map(k=>[k,k==='taxLines'?it.taxLines.map(({taxCode,taxName,rate,reducedBy})=>({taxCode,taxName,rate,reducedBy})):k==='qty'||k==='unitPrice'?n(it[k]):it[k]]))),
-    discount:n(I.discount),taxInclusive:!!I.taxInclusive,taxInvoice:!!I.taxInvoice,notes:I.notes||'',dueDate:I.dueDate||'',dateOfDelivery:I.dateOfDelivery||'',
+    discount:n(I.discount),taxInclusive:!!I.taxInclusive,taxInvoice:!!I.taxInvoice,notes:I.notes||'',date:I.date,dueDate:I.dueDate||'',dateOfDelivery:I.dateOfDelivery||'',
     customerTin:I.customerTin||'',customerAddress:I.customerAddress||'',customerPhone:I.customerPhone||'',placeOfSupply:I.placeOfSupply||''};
   if(!I.customer)body.customerName=String(I.customerName||'').trim()||'Walk-in Customer';
   saving.value=true;mErr.value='';
@@ -2756,7 +2766,7 @@ function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];const 
 function addPayPart(){const x=newPayPart('cheque');const left=Math.round((n(payDoc.value&&payDoc.value.balance)-n(payAmt.value))*100)/100;if(left>0.004)x.amount=left;payExtra.value.push(x);}
 function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];const x=newPayPart('cheque');const left=Math.round((pmRows.value.reduce((t,r)=>t+n(r.open),0)-n(pmF.value.amount))*100)/100;if(left>0.004&&pmRows.value.length)x.amount=left;pmF.value.extra.push(x);}
 
-return{tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
+return{onInvDateChange,tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,

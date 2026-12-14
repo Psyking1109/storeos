@@ -911,6 +911,65 @@ const qtyStr = v => String(Math.round((Number(v) || 0) * 1000) / 1000);
 const taxStr = tls => (tls || []).map(t => t.taxCode).sort().join(', ') || 'no tax';
 
 // What changed, in words (kept on the bill's edit history)
+// ── Changing a bill's date ──
+// What happened with the bill moves with it: the sale's book entries, payments taken at the counter when it
+// was made (their till / bank / cheque rows, the cheque in hand, money held or kept as advance with them) and
+// goods handed over on the bill's day. Later payments and deliveries keep their own dates, and the bill can't
+// be dated after any of them (or after a counter cheque was deposited / a held amount was paid out).
+// Nothing is written here: returns what to move, or throws a 400.
+const dayOf = d => new Date(d).toISOString().slice(0, 10);
+async function planDateMove(inv, nd, items) {
+  const HeldMoney = require('../models/HeldMoney');
+  const old = new Date(inv.date).getTime(), newDay = dayOf(nd);
+  const stop = (what, when) => { throw Object.assign(new Error(`${what} on ${dayOf(when)}, so the bill can't be dated after it. Choose ${dayOf(when)} or earlier.`), { status: 400 }); };
+  const rows = await Ledger.find({ sourceType: 'invoice', sourceId: inv._id }).lean();
+  const raise = rows.filter(r => !r.narration && r.account === 'Accounts Receivable' && (r.debit || 0) > 0);
+  const madeAt = new Date(inv.createdAt || (raise.map(r => r.createdAt).filter(Boolean).sort((a, b) => a - b)[0]) || 0).getTime();
+  // made in the same go as the bill (the counter payment is saved straight after it)
+  const withBill = x => x && x.createdAt && madeAt && Math.abs(new Date(x.createdAt).getTime() - madeAt) < 120000;
+  const onBillDay = d => d && new Date(d).getTime() === old;
+  const isPay = r => !!r.narration || (r.account === 'Accounts Receivable' && (r.credit || 0) > 0)
+    || (['cash', 'bank', 'cheque'].includes(r.accountType) && (r.debit || 0) > 0);
+  const counter = r => !r.narration && r.description === `Payment ${inv.invoiceNo}` && onBillDay(r.date) && withBill(r);
+  const payRows = rows.filter(r => isPay(r) && counter(r));
+  const later = newDay > dayOf(inv.date);
+  if (later) {
+    const staying = rows.filter(r => isPay(r) && !counter(r)).sort((a, b) => new Date(a.date) - new Date(b.date))[0];
+    if (staying && dayOf(staying.date) < newDay) stop('This bill has a payment', staying.date);
+    const rcs = await CustomerReceipt.find({ $or: [{ 'allocations.invoice': inv._id }, { 'appliedTo.invoice': inv._id }] }).select('date').lean();
+    for (const rc of rcs) if (dayOf(rc.date) < newDay) stop('This bill has a payment', rc.date);
+    for (const it of items) for (const d of it.deliveries || [])
+      if (!onBillDay(d.date) && dayOf(d.date) < newDay) stop(`${it.productName} was handed over`, d.date);
+  }
+  const cheques = (await Cheque.find({ invoice: inv._id, postedBy: 'invoice' })).filter(c => onBillDay(c.date) && withBill(c));
+  if (later) for (const c of cheques) for (const [k, what] of [['depositedDate', 'deposited'], ['clearedDate', 'cleared']])
+    if (c[k] && dayOf(c[k]) < newDay) stop(`Cheque #${c.chequeNo} was ${what}`, c[k]);
+  for (const c of cheques) if (later && c.endorsement && c.endorsement.date && dayOf(c.endorsement.date) < newDay) stop(`Cheque #${c.chequeNo} was passed on`, c.endorsement.date);
+  const held = (await HeldMoney.find({ invoice: inv._id })).filter(h => !h.bankReceipt && onBillDay(h.date) && withBill(h));
+  if (later) for (const h of held) for (const p of h.payouts || []) if (dayOf(p.date) < newDay) stop(`${h.heldNo} was paid out`, p.date);
+  const advIds = [...new Set((await Ledger.find({ sourceType: 'receipt', narration: 'advance', reference: inv.invoiceNo }).select('sourceId').lean()).map(r => String(r.sourceId)))];
+  const advances = advIds.length ? (await CustomerReceipt.find({ _id: { $in: advIds } })).filter(rc => onBillDay(rc.date) && withBill(rc)) : [];
+  return { nd, old, payRows, cheques, held, advances };
+}
+async function applyDateMove(m) {
+  const { nd, old, payRows, cheques, held, advances } = m;
+  if (payRows.length) await Ledger.updateMany({ _id: { $in: payRows.map(r => r._id) } }, { $set: { date: nd } });
+  for (const c of cheques) {
+    const set = { date: nd };
+    if (c.dueDate && new Date(c.dueDate).getTime() === old) set.dueDate = nd;   // no cheque date was given: it was the bill's
+    await Cheque.updateOne({ _id: c._id }, { $set: set });
+  }
+  const HeldMoney = require('../models/HeldMoney');
+  for (const h of held) {
+    await HeldMoney.updateOne({ _id: h._id }, { $set: { date: nd } });
+    await Ledger.updateMany({ sourceType: 'held', sourceId: h._id, narration: 'held' }, { $set: { date: nd } });
+  }
+  for (const rc of advances) {
+    await CustomerReceipt.updateOne({ _id: rc._id }, { $set: { date: nd } });
+    await Ledger.updateMany({ sourceType: 'receipt', sourceId: rc._id }, { $set: { date: nd } });
+  }
+}
+
 function describeEdit(oldInv, lines, upd) {
   const out = [];
   for (const { it, old } of lines) {
@@ -1016,6 +1075,17 @@ router.put('/:id', async (req, res) => {
       for (const o of inv.items) if (!used.has(String(o._id)) && o.trackStock !== false && (o.deliveredQty || 0) > 0) stockMoves.push([o, -(o.deliveredQty || 0)]);
     } else for (const it of items) { it.deliveredQty = 0; it.deliveries = []; }
 
+    // ── the date: checked now, moved below with everything else (planDateMove) ──
+    let dateMove = null, newDate = null;
+    if (body.date !== undefined && body.date !== null && body.date !== '') {
+      const nd = new Date(body.date);
+      if (isNaN(nd)) return res.status(400).json({ error: 'Invalid date' });
+      if (dayOf(nd) !== dayOf(inv.date)) {
+        newDate = nd;
+        if (isBill) dateMove = await planDateMove(inv, nd, items);
+      }
+    }
+
     // ── the bill's own book entries (the sale and its taxes; payments are left alone) ──
     let raiseRows = [];
     if (isBill) {
@@ -1043,6 +1113,13 @@ router.put('/:id', async (req, res) => {
       const nm = String(body.customerName || '').trim() || 'Walk-in Customer';
       if (nm !== inv.customerName) { changes.push(`Name on the bill ${inv.customerName} → ${nm}`); inv.customerName = nm; }
     }
+    if (newDate) {
+      changes.push(`Date ${dayOf(inv.date)} → ${dayOf(newDate)}`);
+      // goods handed over on the bill's day go with it
+      const was = new Date(inv.date).getTime();
+      for (const it of items) for (const d of it.deliveries || []) if (d.date && new Date(d.date).getTime() === was) d.date = newDate;
+      inv.date = newDate;
+    }
     if (!changes.length) return res.json(inv);
     const oldTotal = r2(inv.total);
     inv.items = items;
@@ -1062,6 +1139,7 @@ router.put('/:id', async (req, res) => {
       const fresh = invoiceRaiseEntries(inv, breakdown, desc, taxMap).map(r => first && first.createdAt ? { ...r, createdAt: first.createdAt } : r);
       await Ledger.deleteMany({ _id: { $in: raiseRows.map(r => r._id) } });
       await Ledger.insertMany(fresh);
+      if (dateMove) await applyDateMove(dateMove);
       // the customer owes the difference
       if (inv.customer && Math.abs(total - oldTotal) > 0.004) await Customer.findByIdAndUpdate(inv.customer, { $inc: { balance: r2(total - oldTotal) } });
     }
