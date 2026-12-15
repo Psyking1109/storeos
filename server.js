@@ -16,6 +16,9 @@ app.use(express.json({ limit: '10mb' }));
 const { sanitizeBody } = require('./middleware/sanitize');
 app.use(sanitizeBody);
 
+// A save repeated with the same one-time code (double click, retry after a lost answer) is not done twice
+app.use('/api', require('./middleware/saveOnce'));
+
 // Serve static files from client folder (cache immutable assets, but never cache index.html itself —
 // it's the SPA shell and must always be revalidated so users get the latest app.js reference)
 app.use(express.static(path.join(__dirname, 'client'), {

@@ -51,11 +51,21 @@ function n(v){
   return isNaN(x)||!isFinite(x)?0:x;
 }
 
+// Saves carry a one-time code: the same save sent again (a double click, or Save pressed again after
+// "Cannot reach server" when the first one did go through) gets the first answer instead of being done twice.
+// The code is this round's id + what is being saved; a new round starts after each save that went through.
+let saveRound=Math.random().toString(36).slice(2)+Date.now().toString(36);
+const strHash=s=>{let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (h2>>>0).toString(36)+(h1>>>0).toString(36);};
 async function api(method,path,body){
   try{
     const o={method,headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok.value}};
     if(body)o.body=JSON.stringify(body);
+    const saving=method!=='GET'&&!/^\/auth(\/|$)/.test(path);
+    if(saving)o.headers['Idempotency-Key']=saveRound+'-'+strHash(method+' '+path+' '+(o.body||''));
     const r=await fetch('/api'+path,o);
+    if(saving&&r.ok)saveRound=Math.random().toString(36).slice(2)+Date.now().toString(36);
     if(r.status===401){logout();throw new Error('Session expired - please log in again');}
     if(r.status===404){throw new Error('Not found');}
     let data={};
