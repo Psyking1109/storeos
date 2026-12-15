@@ -1022,3 +1022,4 @@ router.patch('/:id/goods-received', async (req, res) => {
 module.exports = router;
 module.exports.payPurchase = payPurchase;
 module.exports.stagePaymentError = stagePaymentError;
+Object.assign(module.exports, { savedBreakdown, fullCost, looseConv });

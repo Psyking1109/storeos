@@ -56,7 +56,7 @@ app.use('/api', (req, res, next) => {
 // MongoDB
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/storeapp';
 mongoose.connect(MONGO_URI)
-  .then(() => console.log('✅ MongoDB connected'))
+  .then(() => { console.log('✅ MongoDB connected'); require('./utils/fillCostInclTax')().catch(e => console.error('Cost incl. tax job:', e.message)); })
   .catch(err => console.error('❌ MongoDB:', err.message));
 
 // Seed default admin on first run
