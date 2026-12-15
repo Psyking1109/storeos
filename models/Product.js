@@ -22,6 +22,8 @@ const productSchema = new mongoose.Schema({
 
   // Prices
   costPrice:        { type: Number, default: 0 },
+  // The last purchase's cost with the taxes that are claimed back (VAT…): for pricing with tax. Not used in the books
+  costInclTax:      { type: Number },
   sellingPrice:     { type: Number, default: 0 },           // price per BASE unit
   looseSellingPrice:{ type: Number, default: 0 },           // price per LOOSE unit
 

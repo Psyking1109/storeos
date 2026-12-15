@@ -14,6 +14,7 @@ const purchaseItemSchema = new mongoose.Schema({
   lineTotal:    { type: Number, default: 0 },
   landingCostShare: { type: Number, default: 0 },
   finalUnitCost:{ type: Number, default: 0 },
+  claimTaxUnit: { type: Number, default: 0 },   // claimable tax per unit (not in finalUnitCost): cost with tax = both
   receivedQty:  { type: Number, default: 0 },   // staged purchases: how much has arrived so far
   // Bought loose (kg…): qty and unit cost are per loose unit; looseConversion loose units make one full unit
   allowLoose:      { type: Boolean, default: false },   // the product can be bought / sold loose

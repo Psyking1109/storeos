@@ -1406,6 +1406,15 @@ function onInvDateChange(){
     if(shift){const dd=new Date(I.dueDate);dd.setUTCDate(dd.getUTCDate()+shift);I.dueDate=dd.toISOString().slice(0,10);}}
   I._prevDate=I.date;
 }
+// Cost breakdown of a purchase line: 'new' (the New Purchase form) or 'det' (the purchase window, as on screen)
+const mCostBd=ref(false);const costBd=ref({});const CB_METHOD={value:'by value',qty:'by quantity',equal:'equally'};
+const cbL=computed(()=>(costBd.value.lines||[])[costBd.value.sel||0]||{taxes:[],extras:[]});
+async function openCostBd(src,idx){
+  const po=src==='new'?nPO.value:poDet.value;
+  costBd.value={sel:idx,lines:null,err:'',purchaseNo:src==='det'?po.purchaseNo:''};mCostBd.value=true;
+  try{const r=await api('POST','/purchases/cost-preview',{...po,id:src==='det'?po._id:undefined});costBd.value={...costBd.value,lines:r.lines};}
+  catch(e){costBd.value={...costBd.value,err:e.message};}
+}
 async function saveEditInv(){
   const I=nInv.value;
   if(!I.date){mErr.value='Enter the date';return;}
@@ -2766,7 +2775,7 @@ function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];const 
 function addPayPart(){const x=newPayPart('cheque');const left=Math.round((n(payDoc.value&&payDoc.value.balance)-n(payAmt.value))*100)/100;if(left>0.004)x.amount=left;payExtra.value.push(x);}
 function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];const x=newPayPart('cheque');const left=Math.round((pmRows.value.reduce((t,r)=>t+n(r.open),0)-n(pmF.value.amount))*100)/100;if(left>0.004&&pmRows.value.length)x.amount=left;pmF.value.extra.push(x);}
 
-return{onInvDateChange,tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
+return{mCostBd,costBd,cbL,CB_METHOD,openCostBd,onInvDateChange,tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,

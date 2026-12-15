@@ -339,7 +339,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <span v-if="p.allowLoose" style="color:var(--grn)">✓ {{p.looseConversion}}{{p.looseUnit}}</span>
                 <span v-else class="cm">—</span>
               </td>
-              <td class="mn" style="text-align:right">{{f(p.costPrice)}}</td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
+              <td class="mn" style="text-align:right">{{f(p.costPrice)}}<div v-if="p.costInclTax!=null&&Math.abs(p.costInclTax-(p.costPrice||0))>0.004" class="cost-incl" style="font-size:10px;color:var(--org)" title="The last purchase's cost with the taxes claimed back (VAT…): for pricing with tax">incl. tax {{f(p.costInclTax)}}</div></td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
               <td><span v-for="tc in (p.defaultTaxCodes||[])" :key="tc" class="txbadge" style="cursor:default">{{tc}}</span><span v-if="!p.defaultTaxCodes?.length" class="cm">—</span></td>
             <td>
               <span v-if="p.trackStock===false" class="badge" style="background:var(--sur2);color:var(--tx3)">Not tracked</span>
@@ -369,7 +369,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td><div style="font-weight:600;color:var(--txt)">{{p.name}}</div><div class="mn cm" style="font-size:10px">{{p.brand?p.brand+' · ':''}}{{p.sku||'—'}}</div></td>
             <td style="font-size:12px;color:var(--tx2)">{{p.category}}</td>
             <td class="mn">{{p.unit}}</td>
-            <td class="mn" style="text-align:right">{{f(p.costPrice)}}</td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
+            <td class="mn" style="text-align:right">{{f(p.costPrice)}}<div v-if="p.costInclTax!=null&&Math.abs(p.costInclTax-(p.costPrice||0))>0.004" class="cost-incl" style="font-size:10px;color:var(--org)" title="The last purchase's cost with the taxes claimed back (VAT…): for pricing with tax">incl. tax {{f(p.costInclTax)}}</div></td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
             <td>
               <span v-if="p.trackStock===false" class="badge" style="background:var(--sur2);color:var(--tx3)">Not tracked</span>
               <template v-else>
@@ -2157,6 +2157,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <!-- Prices (not mandatory) -->
         <div class="fr" style="grid-template-columns:1fr 1fr 1fr">
           <div class="fl"><label>Cost Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.costPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.costPrice=+eProd.costPrice||0"/></div>
+          <div class="fl"><label>Cost incl. tax <span style="font-size:10px;color:var(--tx3)" title="With the taxes you claim back (VAT…). Set by purchases; for pricing with tax">(VAT etc.)</span></label><input v-model="eProd.costInclTax" type="number" step="0.01" class="fc prod-cost-incl" placeholder="—"/></div>
           <div class="fl"><label>Selling Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.sellingPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.sellingPrice=+eProd.sellingPrice||0"/></div>
           <div class="fl"><label>Margin</label><div class="fc" style="background:var(--sur2);color:var(--acc);font-family:var(--fm)">{{eProd.costPrice&&eProd.sellingPrice?((( eProd.sellingPrice-eProd.costPrice)/eProd.costPrice)*100).toFixed(1):'-'}}%</div></div>
         </div>
@@ -3753,10 +3754,11 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
           <div class="tr" style="display:flex;justify-content:space-between"><span class="cr">Balance</span><span class="mn cr">{{f(nPO.balance)}}</span></div>
           <div v-if="nPO.items.length" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--brd)">
             <div style="font-size:9px;color:var(--tx3);font-family:var(--fm);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px">Landed Cost / Unit</div>
-            <div v-for="(item,i) in nPO.items" :key="i" style="font-size:11px;color:var(--tx2);display:flex;justify-content:space-between;margin-bottom:2px">
+            <div v-for="(item,i) in nPO.items" :key="i" class="po-lc-row" @click="openCostBd('new',i)" title="See how this cost is made up" style="font-size:11px;color:var(--tx2);display:flex;justify-content:space-between;margin-bottom:2px;cursor:pointer">
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:135px">{{item.productName||'Item '+(i+1)}}</span>
-              <span class="mn ca">{{f(item.finalUnitCost||item.unitCost||0)}}/{{item.unit||'u'}}</span>
+              <span class="mn ca" style="text-decoration:underline dotted">{{f(item.finalUnitCost||item.unitCost||0)}}/{{item.unit||'u'}}</span>
             </div>
+            <div style="font-size:10px;color:var(--tx3);margin-top:2px">Click a line for its cost breakdown</div>
           </div>
         </div>
       </div>
@@ -3992,6 +3994,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <th v-if="poDet.purchaseType==='import'" style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)" title="Type the line's total to work out the unit cost">Total ({{poDet.currency||'USD'}})</th>
                 <th style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--org);font-family:var(--fm);border-bottom:1px solid var(--brd)">Tax</th>
                 <th style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--tx3);font-family:var(--fm);border-bottom:1px solid var(--brd)">Total</th>
+                <th style="padding:6px 9px;text-align:right;font-size:9px;text-transform:uppercase;letter-spacing:1px;color:var(--acc);font-family:var(--fm);border-bottom:1px solid var(--brd)" title="Cost of one unit with its share of extra costs. Click for the breakdown">Landed / unit</th>
                 <th v-if="!poDet.isFinalized" style="padding:6px 9px;border-bottom:1px solid var(--brd);width:24px"></th>
               </tr></thead>
               <tbody>
@@ -4030,6 +4033,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                     </div>
                     {{f(item.taxAmount||0)}}</td>
                   <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right;font-family:var(--fm);font-weight:700">{{f(item.lineTotal)}}</td>
+                  <td style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:right"><button type="button" class="btn btn-o btn-sm po-cost-btn" style="padding:2px 7px;font-family:var(--fm)" @click="openCostBd('det',idx)" title="See how this cost is made up">{{f(item.finalUnitCost||item.unitCost||0)}} ›</button></td>
                   <td v-if="!poDet.isFinalized" style="padding:5px 9px;border-bottom:1px solid var(--brd);text-align:center">
                     <button v-if="!(poDet.receipts||[]).length" class="btn btn-d btn-sm" @click="poDetRemoveItem(idx)" style="padding:2px 7px">×</button>
                   </td>
@@ -4443,6 +4447,37 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
 </div>
 
 <!-- REFUND A CREDIT NOTE -->
+<div class="mo" v-if="mCostBd" @click.self="mCostBd=false">
+  <div class="md md-sm cost-bd"><div class="mh"><h3>Cost breakdown{{costBd.purchaseNo?' — '+costBd.purchaseNo:''}}</h3><button class="xbtn" @click="mCostBd=false">×</button></div>
+    <div class="mb">
+      <div v-if="costBd.err" class="al al-d">{{costBd.err}}</div>
+      <div v-else-if="!costBd.lines" style="color:var(--tx3)">Working it out…</div>
+      <template v-else>
+        <select v-if="costBd.lines.length>1" v-model="costBd.sel" class="fc" style="margin-bottom:10px"><option v-for="(l,i) in costBd.lines" :key="i" :value="i">{{l.productName}} — {{l.qty}} {{l.unit}}</option></select>
+        <div v-else style="font-weight:600;color:var(--txt);margin-bottom:8px">{{cbL.productName}} — {{cbL.qty}} {{cbL.unit}}</div>
+        <div style="font-size:10px;color:var(--tx3);font-family:var(--fm);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px">Per {{cbL.unit||'unit'}}</div>
+        <table class="cb-tbl" style="width:100%;border-collapse:collapse;font-size:12px">
+          <tr v-if="cbL.foreign"><td>Price {{cbL.foreign.currency}} {{f(cbL.foreign.unit)}} × rate {{cbL.foreign.rate}}</td><td class="mn" style="text-align:right">{{f(cbL.unitPrice)}}</td></tr>
+          <tr v-else><td>Price</td><td class="mn" style="text-align:right">{{f(cbL.unitPrice)}}</td></tr>
+          <template v-if="cbL.inclusive">
+            <tr><td style="color:var(--tx3)">Tax inside the price (taken out)</td><td class="mn" style="text-align:right;color:var(--tx3)">−{{f(cbL.unitPrice-cbL.netUnit)}}</td></tr>
+            <tr><td>Price without tax</td><td class="mn" style="text-align:right">{{f(cbL.netUnit)}}</td></tr>
+          </template>
+          <tr v-for="(x,i) in cbL.extras.filter(x=>x.landedUnit)" :key="'e'+i"><td>+ {{x.description}} <span style="color:var(--tx3);font-size:11px">(shared {{CB_METHOD[x.method]||x.method}}: {{(x.part*100).toFixed(1)}}% of {{f(x.rowLanded)}})</span></td><td class="mn" style="text-align:right">{{f(x.landedUnit)}}</td></tr>
+          <tr v-for="t in cbL.taxes.filter(t=>t.inCost)" :key="'t'+t.taxCode"><td>+ {{t.taxCode}} {{t.rate}}% <span style="color:var(--tx3);font-size:11px">(not claimable, part of the cost)</span></td><td class="mn" style="text-align:right">{{f(t.perUnit)}}</td></tr>
+          <tr class="cb-cost" style="border-top:1px solid var(--brd);font-weight:700"><td style="padding-top:4px">Cost <span style="font-weight:400;color:var(--tx3);font-size:11px">(stock value and the books)</span></td><td class="mn ca" style="text-align:right;padding-top:4px">{{f(cbL.cost)}}</td></tr>
+          <tr v-for="t in cbL.taxes.filter(t=>t.claimable)" :key="'c'+t.taxCode"><td>+ {{t.taxCode}} {{t.rate}}% <span style="color:var(--tx3);font-size:11px">(claimable)</span></td><td class="mn" style="text-align:right">{{f(t.perUnit)}}</td></tr>
+          <tr v-for="(x,i) in cbL.extras.filter(x=>x.claimUnit)" :key="'x'+i"><td>+ {{x.description}} <span style="color:var(--tx3);font-size:11px">(claimable tax, shared {{CB_METHOD[x.method]||x.method}}: {{(x.part*100).toFixed(1)}}% of {{f(x.rowClaim)}})</span></td><td class="mn" style="text-align:right">{{f(x.claimUnit)}}</td></tr>
+          <tr class="cb-incl" style="border-top:1px solid var(--brd);font-weight:700"><td style="padding-top:4px">Cost incl. tax <span style="font-weight:400;color:var(--tx3);font-size:11px">(for pricing with tax)</span></td><td class="mn" style="text-align:right;padding-top:4px;color:var(--org)">{{f(cbL.costIncl)}}</td></tr>
+        </table>
+        <div v-if="cbL.oldTax" class="al al-w" style="font-size:11px;margin-top:8px">This purchase was saved before taxes that can't be claimed were added into the cost, so they are not in it.</div>
+        <div v-if="cbL.conv>1" class="cb-full" style="margin-top:10px;font-size:12px">Per {{cbL.baseUnit||'full unit'}} ({{cbL.conv}} {{cbL.unit}}): cost <strong class="mn">{{f(cbL.cost*cbL.conv)}}</strong> · incl. tax <strong class="mn" style="color:var(--org)">{{f(cbL.costIncl*cbL.conv)}}</strong></div>
+        <div style="margin-top:8px;font-size:11px;color:var(--tx3)">For {{cbL.qty}} {{cbL.unit}}: cost {{f(cbL.cost*cbL.qty)}} · incl. tax {{f(cbL.costIncl*cbL.qty)}}</div>
+      </template>
+    </div>
+    <div class="mf"><button class="btn btn-o" @click="mCostBd=false">Close</button></div>
+  </div>
+</div>
 <div class="mo" v-if="mCnRef&&cnDet" @click.self="mCnRef=false">
   <div class="md md-sm cn-ref"><div class="mh"><h3>Refund — {{cnDet.invoiceNo}}</h3><button class="xbtn" @click="mCnRef=false">×</button></div>
     <div class="mb">

@@ -185,6 +185,16 @@ router.put('/:id', requireAuth, requirePermission('inventory'), async (req, res)
         }
       }
     }
+    // Cost with tax: blank = none; a cost changed by hand without it makes the purchase's figure out of date
+    if ('costInclTax' in data && (data.costInclTax === '' || data.costInclTax === null || !(Number(data.costInclTax) >= 0))) {
+      delete data.costInclTax; data.$unset = { ...(data.$unset || {}), costInclTax: 1 };
+    }
+    if ('costPrice' in data) {
+      const cur = await Product.findById(req.params.id).select('costPrice costInclTax').lean();
+      const same = (a, b) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005;
+      if (cur && !same(cur.costPrice, data.costPrice) && cur.costInclTax !== undefined && cur.costInclTax !== null
+          && 'costInclTax' in data && same(cur.costInclTax, data.costInclTax)) { delete data.costInclTax; data.$unset = { ...(data.$unset || {}), costInclTax: 1 }; }
+    }
     const product = await Product.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
     if (!product) return res.status(404).json({ error: 'Not found' });
     res.json(product);

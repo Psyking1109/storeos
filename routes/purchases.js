@@ -83,16 +83,23 @@ async function nextPurchaseNo() {
 
 // Spread the product-cost part of each extra cost over the lines, by the row's method:
 // value (line value), qty (quantity) or equal (same per line). Older rows spread their whole amount.
+// Each line's part (0–1) of an extra cost row, by the row's method
+function landWeights(items, lc) {
+  let w = lc.method === 'qty' ? items.map(i => fullQty(i, i.qty || 0)) : lc.method === 'equal' ? items.map(() => 1) : items.map(i => i.lineTotal || 0);
+  let tw = w.reduce((s, x) => s + x, 0);
+  if (!tw) { w = items.map(() => 1); tw = items.length; }
+  return w.map(x => x / tw);
+}
+// Claimable tax on an extra cost row that belongs to the goods (not into cost: it is claimed back)
+const rowClaimTax = lc => (lc.kind && (lc.kind === 'tax' || lc.addToCost) ? rowTaxes(lc).filter(t => t.claimable).reduce((s, t) => s + (t.amount || 0), 0) : 0);
 function distributeLanding(items, landingCosts) {
-  const shares = items.map(() => 0);
+  const shares = items.map(() => 0), claim = items.map(() => 0);
   for (const lc of landingCosts) {
-    const amt = lc.kind ? (lc.landedAmount || 0) : (lc.amount || 0);
-    if (!amt || !items.length) continue;
-    let w = lc.method === 'qty' ? items.map(i => fullQty(i, i.qty || 0)) : lc.method === 'equal' ? items.map(() => 1) : items.map(i => i.lineTotal || 0);
-    let tw = w.reduce((s, x) => s + x, 0);
-    if (!tw) { w = items.map(() => 1); tw = items.length; }
-    w.forEach((x, k) => { shares[k] += amt * x / tw; });
+    const amt = lc.kind ? (lc.landedAmount || 0) : (lc.amount || 0), ct = rowClaimTax(lc);
+    if ((!amt && !ct) || !items.length) continue;
+    landWeights(items, lc).forEach((x, k) => { shares[k] += amt * x; claim[k] += ct * x; });
   }
+  items.forEach((item, k) => { item._claimTax = (item._claimTax || 0) + claim[k]; });
   return items.map((item, k) => ({ ...item, landingCostShare: shares[k], finalUnitCost: (item.unitCost || 0) + (item.qty ? shares[k] / item.qty : 0) }));
 }
 
@@ -313,7 +320,7 @@ function computePurchase(data, ctx) {
     if (isImport) { item.unitCostForeign = item.unitCostForeign || 0; item.unitCost = item.unitCostForeign * exRate; }
     item.lineSubtotal = (item.qty || 0) * (item.unitCost || 0);
     subForeign += (item.qty || 0) * (item.unitCostForeign || 0);
-    let itemTax = 0, costTax = 0;
+    let itemTax = 0, costTax = 0, claimTax = 0;
     // Prices that include tax: the tax is split out of the price (net = price ÷ (1 + rates)); the line total stays
     const incl = !!data.taxInclusive && item.taxLines && item.taxLines.length;
     const rates = incl ? item.taxLines.reduce((s, tl) => s + (Number(tl.rate) || 0), 0) : 0;
@@ -322,12 +329,12 @@ function computePurchase(data, ctx) {
       item.taxLines = item.taxLines.map(tl => {
         const amt = net * (tl.rate / 100);
         addTax(tl.taxCode, tl.taxName, amt, creditable(tl.taxCode));
-        if (!creditable(tl.taxCode)) costTax += amt;
+        if (!creditable(tl.taxCode)) costTax += amt; else claimTax += amt;
         itemTax += amt; return { ...tl, amount: amt };
       });
     }
     item.taxAmount = itemTax; item.lineTotal = incl ? item.lineSubtotal : item.lineSubtotal + itemTax;
-    item._costTax = costTax; item._inclTax = incl ? itemTax : 0;
+    item._costTax = costTax; item._inclTax = incl ? itemTax : 0; item._claimTax = claimTax;
     totalTax += itemTax; subLKR += net;
   }
 
@@ -360,7 +367,9 @@ function computePurchase(data, ctx) {
   for (const item of data.items) {
     if (item.qty && item._inclTax) item.finalUnitCost -= item._inclTax / item.qty;   // the price had the tax in it
     if ((data.taxVersion >= 1 || item._inclTax) && item.qty) item.finalUnitCost += item._costTax / item.qty;
-    delete item._costTax; delete item._inclTax;
+    // what one unit cost with the taxes that are claimed back (for pricing with tax)
+    item.claimTaxUnit = item.qty ? (item._claimTax || 0) / item.qty : 0;
+    delete item._costTax; delete item._inclTax; delete item._claimTax;
   }
   data.subtotalForeign = subForeign; data.subtotal = subLKR;
   data.taxAmount = totalTax; data.landingCostTotal = landingTotal;
@@ -370,6 +379,52 @@ function computePurchase(data, ctx) {
   data.total = subLKR + totalTax + landingTotal;
   data.balance = data.total - (data.paid || 0);
   return { subLKR, costByAccount, taxTotals: Object.values(owedTax), total: data.total };
+}
+
+// ── Cost breakdown: how each line's cost per unit is made up ──
+// src: a purchase (saved or as on screen). Saved extra-cost rows keep their saved figures (frozen).
+function costBreakdown(src, ctx, frozen) {
+  const cp = x => JSON.parse(JSON.stringify(x));
+  const data = { purchaseType: src.purchaseType, exchangeRate: src.exchangeRate, taxInclusive: !!src.taxInclusive, taxVersion: src.taxVersion || 0,
+    paid: 0, items: (src.items || []).map(cp), claimOverrides: cp(src.claimOverrides || {}),
+    landingCosts: (src.landingCosts || []).map(cp).map((c, i) => (c.kind && frozen && frozen(c, i) ? { ...frozen(c, i), _frozen: true } : c)) };
+  for (const it of data.items) { it.qty = Number(it.qty) || 0; it.unitCost = Number(it.unitCost) || 0; it.unitCostForeign = Number(it.unitCostForeign) || 0; it.taxLines = it.taxLines || []; }
+  computePurchase(data, ctx);
+  const ov = data.claimOverrides;
+  const creditable = code => Object.prototype.hasOwnProperty.call(ov, code) ? !!ov[code] : !!(ctx.taxMap[code] && ctx.taxMap[code].creditable);
+  const items = data.items, rows = data.landingCosts || [];
+  const weights = rows.map(lc => landWeights(items, lc));
+  return items.map((it, k) => {
+    const q = it.qty || 0, per = v => (q ? v / q : 0), conv = looseConv(it) || 1;
+    const incl = !!data.taxInclusive && it.taxLines.length > 0;
+    const rates = incl ? it.taxLines.reduce((s, tl) => s + (Number(tl.rate) || 0), 0) : 0;
+    const taxes = it.taxLines.map(tl => {
+      const claimable = creditable(tl.taxCode);
+      return { taxCode: tl.taxCode, taxName: tl.taxName || '', rate: tl.rate, perUnit: per(tl.amount || 0), claimable, inCost: !claimable && (data.taxVersion >= 1 || incl) };
+    });
+    const extras = [];
+    rows.forEach((lc, r) => {
+      const landed = (lc.kind ? lc.landedAmount : lc.amount) || 0, ct = rowClaimTax(lc), w = weights[r][k] || 0;
+      if ((!landed && !ct) || !w) return;
+      extras.push({ description: lc.description || (lc.kind === 'tax' ? 'Tax paid' : 'Extra cost'), method: lc.method || 'value', rowLanded: landed, rowClaim: ct,
+        part: w, landedUnit: per(landed * w), claimUnit: per(ct * w) });
+    });
+    const cost = it.finalUnitCost || 0, claimUnit = it.claimTaxUnit || 0;
+    return { productName: it.productName, product: it.product || null, qty: q, unit: it.unit || '', looseMode: !!it.looseMode, conv, baseUnit: it.baseUnit || '',
+      foreign: data.purchaseType === 'import' ? { unit: it.unitCostForeign, rate: data.exchangeRate || 1, currency: src.currency || 'USD' } : null,
+      unitPrice: it.unitCost || 0, inclusive: incl, netUnit: per(incl ? it.lineSubtotal / (1 + rates / 100) : it.lineSubtotal),
+      taxes, extras, cost, claimUnit, costIncl: cost + claimUnit,
+      oldTax: data.taxVersion < 1 && !incl && taxes.some(t => !t.claimable) };
+  });
+}
+// A saved purchase's lines with the claimable tax per unit (older purchases didn't keep it)
+async function savedBreakdown(po) {
+  return costBreakdown(po.toObject ? po.toObject() : po, await purchaseContext(), c => c);
+}
+// Set a product's cost from a purchase line: the cost (books, stock value) and the cost with claimable tax
+async function setProductCost(it, b) {
+  const conv = looseConv(it) || 1;
+  await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it), costInclTax: r2((b ? b.costIncl : (it.finalUnitCost || it.unitCost || 0)) * conv) } });
 }
 
 // The purchase's own ledger rows (payments are separate rows tagged narration 'stage:<id>').
@@ -666,6 +721,31 @@ async function untrackedIds(ids) {
 }
 const lineName = (po, i) => (po.items[i] && po.items[i].productName) || `line ${i + 1}`;
 
+// Cost breakdown of each line. GET: the saved purchase. POST /cost-preview: the purchase as on screen
+// (new or being edited, body as for POST / PUT; body.id = the saved purchase, whose unchanged extra costs keep their figures)
+router.get('/:id/cost-breakdown', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid ID format' });
+    const po = await Purchase.findById(req.params.id);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    res.json({ purchaseNo: po.purchaseNo, lines: await savedBreakdown(po) });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+router.post('/cost-preview', async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (!Array.isArray(body.items) || !body.items.length) return res.status(400).json({ error: 'Add at least one item' });
+    let saved = null;
+    if (body.id && mongoose.isValidObjectId(body.id)) saved = await Purchase.findById(body.id);
+    const src = saved ? { ...plain(saved), items: body.items, landingCosts: body.landingCosts || plain(saved).landingCosts,
+      exchangeRate: body.exchangeRate !== undefined ? Number(body.exchangeRate) || 1 : saved.exchangeRate,
+      taxInclusive: body.taxInclusive !== undefined ? !!body.taxInclusive : saved.taxInclusive } : { ...body, taxVersion: 1, claimOverrides: {} };
+    const oldById = saved ? Object.fromEntries((saved.landingCosts || []).map(plain).filter(c => c.rowId).map(c => [c.rowId, c])) : {};
+    const keep = c => { const old = c.rowId && oldById[c.rowId]; return old && (paidDirect(old) || (old.kind && sameInput(old, c))) ? old : null; };
+    res.json({ purchaseNo: saved ? saved.purchaseNo : '', lines: costBreakdown(src, await purchaseContext(), keep) });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+
 // POST record goods received (partial deliveries allowed). Body: { date, note, lines: [{ lineIndex, qty }] }
 router.post('/:id/receipts', async (req, res) => {
   try {
@@ -693,12 +773,13 @@ router.post('/:id/receipts', async (req, res) => {
     }
 
     const untracked = await untrackedIds(lines.map(l => po.items[l.lineIndex].product));
+    const bd = await savedBreakdown(po);
     for (const l of lines) {
       const it = po.items[l.lineIndex];
       it.receivedQty = (it.receivedQty || 0) + l.qty;
       if (po.updateStock !== false && it.product) {
         if (!untracked.has(String(it.product))) await moveLineStock(it, l.qty, +1);
-        await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it) } });
+        await setProductCost(it, bd[l.lineIndex]);
       }
     }
     po.receipts.push({ date: req.body.date ? new Date(req.body.date) : new Date(), note: req.body.note || '', billNo, lines });
@@ -839,9 +920,10 @@ router.put('/:id', async (req, res) => {
     if (po.supplier && po.total !== oldTotal) await Supplier.findByIdAndUpdate(po.supplier, { $inc: { balance: po.total - oldTotal } });
 
     // Extra costs change the real unit cost of goods already on the shelf
-    for (const it of po.items) {
+    const bd = await savedBreakdown(po);
+    for (const [k, it] of po.items.entries()) {
       const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
-      if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it) } });
+      if (onShelf && it.product) await setProductCost(it, bd[k]);
     }
     res.json(po);
   } catch (err) { res.status(400).json({ error: err.message }); }
@@ -877,9 +959,10 @@ async function repostTaxes(po, overrides, code, claimable) {
   await po.save();
   await Ledger.deleteMany({ sourceType: 'purchase', sourceId: po._id, narration: { $not: /^(stage|extra):/ }, description: { $not: /^Payment/ } });
   await Ledger.insertMany(rows);
-  for (const it of po.items) {
+  const bd = await savedBreakdown(po);
+  for (const [k, it] of po.items.entries()) {
     const onShelf = po.receiptMode === 'staged' ? (it.receivedQty || 0) > 0 : po.updateStock !== false;
-    if (onShelf && it.product) await Product.findByIdAndUpdate(it.product, { $set: { costPrice: fullCost(it) } });
+    if (onShelf && it.product) await setProductCost(it, bd[k]);
   }
   return po;
 }
