@@ -339,7 +339,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
                 <span v-if="p.allowLoose" style="color:var(--grn)">✓ {{p.looseConversion}}{{p.looseUnit}}</span>
                 <span v-else class="cm">—</span>
               </td>
-              <td class="mn" style="text-align:right">{{f(p.costPrice)}}<div v-if="p.costInclTax!=null&&Math.abs(p.costInclTax-(p.costPrice||0))>0.004" class="cost-incl" style="font-size:10px;color:var(--org)" title="The last purchase's cost with the taxes claimed back (VAT…): for pricing with tax">incl. tax {{f(p.costInclTax)}}</div></td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
+              <td class="mn" style="text-align:right">{{f(p.costPrice)}}<div v-if="p.costInclTax!=null&&Math.abs(p.costInclTax-(p.costPrice||0))>0.004" class="cost-incl" style="font-size:10px;color:var(--org)" title="The last purchase's cost with the taxes claimed back (VAT…): for pricing with tax">incl. tax {{f(p.costInclTax)}}</div></td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}<div v-if="p.priceInclTax!=null" style="font-size:10px;color:var(--tx3)">{{p.priceInclTax?'incl. tax':'excl. tax'}}</div></td>
               <td><span v-for="tc in (p.defaultTaxCodes||[])" :key="tc" class="txbadge" style="cursor:default">{{tc}}</span><span v-if="!p.defaultTaxCodes?.length" class="cm">—</span></td>
             <td>
               <span v-if="p.trackStock===false" class="badge" style="background:var(--sur2);color:var(--tx3)">Not tracked</span>
@@ -369,7 +369,7 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
             <td><div style="font-weight:600;color:var(--txt)">{{p.name}}</div><div class="mn cm" style="font-size:10px">{{p.brand?p.brand+' · ':''}}{{p.sku||'—'}}</div></td>
             <td style="font-size:12px;color:var(--tx2)">{{p.category}}</td>
             <td class="mn">{{p.unit}}</td>
-            <td class="mn" style="text-align:right">{{f(p.costPrice)}}<div v-if="p.costInclTax!=null&&Math.abs(p.costInclTax-(p.costPrice||0))>0.004" class="cost-incl" style="font-size:10px;color:var(--org)" title="The last purchase's cost with the taxes claimed back (VAT…): for pricing with tax">incl. tax {{f(p.costInclTax)}}</div></td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}</td>
+            <td class="mn" style="text-align:right">{{f(p.costPrice)}}<div v-if="p.costInclTax!=null&&Math.abs(p.costInclTax-(p.costPrice||0))>0.004" class="cost-incl" style="font-size:10px;color:var(--org)" title="The last purchase's cost with the taxes claimed back (VAT…): for pricing with tax">incl. tax {{f(p.costInclTax)}}</div></td><td class="mn ca" style="text-align:right">{{f(p.sellingPrice)}}<div v-if="p.priceInclTax!=null" style="font-size:10px;color:var(--tx3)">{{p.priceInclTax?'incl. tax':'excl. tax'}}</div></td>
             <td>
               <span v-if="p.trackStock===false" class="badge" style="background:var(--sur2);color:var(--tx3)">Not tracked</span>
               <template v-else>
@@ -2158,8 +2158,14 @@ div.tr.tot{border-top:1px solid var(--brd);margin-top:5px;padding-top:8px;font-w
         <div class="fr" style="grid-template-columns:1fr 1fr 1fr">
           <div class="fl"><label>Cost Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.costPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.costPrice=+eProd.costPrice||0"/></div>
           <div class="fl"><label>Cost incl. tax <span style="font-size:10px;color:var(--tx3)" title="With the taxes you claim back (VAT…). Set by purchases; for pricing with tax">(VAT etc.)</span></label><input v-model="eProd.costInclTax" type="number" step="0.01" class="fc prod-cost-incl" placeholder="—"/></div>
-          <div class="fl"><label>Selling Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.sellingPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.sellingPrice=+eProd.sellingPrice||0"/></div>
-          <div class="fl"><label>Margin</label><div class="fc" style="background:var(--sur2);color:var(--acc);font-family:var(--fm)">{{eProd.costPrice&&eProd.sellingPrice?((( eProd.sellingPrice-eProd.costPrice)/eProd.costPrice)*100).toFixed(1):'-'}}%</div></div>
+          <div class="fl"><label>Selling Price <span style="font-size:10px;color:var(--tx3)">(optional)</span></label><input v-model="eProd.sellingPrice" type="number" step="0.01" class="fc" placeholder="0" @blur="eProd.sellingPrice=+eProd.sellingPrice||0"/>
+            <div class="price-tax" style="display:flex;gap:4px;margin-top:4px;align-items:center;flex-wrap:wrap">
+              <span style="font-size:10px;color:var(--tx3)">This price is</span>
+              <button type="button" class="btn btn-sm" :class="eProd.priceInclTax===true?'btn-p':'btn-o'" style="padding:1px 7px;font-size:11px" @click="eProd.priceInclTax=true;mErr=''">with tax</button>
+              <button type="button" class="btn btn-sm" :class="eProd.priceInclTax===false?'btn-p':'btn-o'" style="padding:1px 7px;font-size:11px" @click="eProd.priceInclTax=false;mErr=''">without tax</button>
+            </div></div>
+          <div class="fl"><label>Margin</label><div class="fc prod-margin" style="background:var(--sur2);color:var(--acc);font-family:var(--fm)">{{prodMargin?prodMargin.pct.toFixed(1)+'%':'-'}}<span v-if="prodMargin" style="color:var(--tx2);font-size:11px"> · {{f(prodMargin.profit)}} a unit</span></div>
+            <div v-if="prodMargin" class="margin-basis" style="font-size:10px;margin-top:3px" :style="{color:prodMargin.warn?'var(--org)':'var(--tx3)'}">{{prodMargin.basis}}</div></div>
         </div>
 
         <!-- Loose selling config -->

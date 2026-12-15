@@ -1118,7 +1118,7 @@ watch(pg,async p=>{
   if(p==='cosettings'){mErr.value='';coSettingsOk.value='';loadCoSettings();loadLedgerAccs();}
 });
 watch(ledV,()=>loadLed());
-function openProd(p){quickProdFor.value='';eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
+function openProd(p){quickProdFor.value='';eProd.value=p?{...p,brand:p.brand||'',trackStock:p.trackStock!==false,_wasUntracked:p.trackStock===false,_origLoc:JSON.stringify(p.locationStock||[]),defaultTaxCodes:[...(p.defaultTaxCodes||[])],locationStock:JSON.parse(JSON.stringify(p.locationStock||[])),allowLoose:p.allowLoose||false,looseUnit:p.looseUnit||'',looseConversion:p.looseConversion||1,looseSellingPrice:p.looseSellingPrice||0}:{name:'',sku:'',category:'',brand:'',trackStock:true,unit:'pcs',costPrice:0,sellingPrice:0,priceInclTax:null,stock:0,looseStock:0,minStock:0,description:'',defaultTaxCodes:[],locationStock:[],allowLoose:false,looseUnit:'',looseConversion:1,looseSellingPrice:0};mErr.value='';mProd.value=true;}
 function addProdLoc(){const unused=locs.value.filter(l=>!eProd.value.locationStock?.some(ls=>ls.location?.toString()===l._id.toString()));if(!unused.length){alert('All locations added');return;}const l=unused[0];if(!eProd.value.locationStock)eProd.value.locationStock=[];eProd.value.locationStock.push({location:l._id,locationName:l.name,stock:0});}
 // Whole + loose stock as it will be saved (loose always below one whole unit) — mirrors Product.splitLoose
 function looseSplit(stock,loose,conv){
@@ -1146,7 +1146,26 @@ function prodPayload(){
   else if(p._id){if(!reTrack){delete p.stock;delete p.looseStock;}if(locSame)delete p.locationStock;}
   return p;
 }
-async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}saving.value=true;mErr.value='';try{
+// Margin on the product form, like with like: a price with tax against the cost with tax (the VAT claimed back
+// included); a price without tax against the cost. Also the profit on one unit.
+const prodMargin=computed(()=>{
+  const p=eProd.value;if(!p)return null;const price=n(p.sellingPrice),cost=n(p.costPrice);
+  const ci=p.costInclTax!=null&&p.costInclTax!==''?n(p.costInclTax):0;
+  if(!(price>0))return null;
+  const r=(p.defaultTaxCodes||[]).reduce((s,c)=>{const t=txRates.value.find(x=>x.code===c);return s+(t&&!t.businessTax?(+t.rate||0):0);},0);
+  const m=(sell,base,basis,warn)=>({pct:(sell-base)/base*100,profit:sell-base,basis,warn:!!warn});
+  if(p.priceInclTax===true){
+    if(ci>0)return m(price,ci,'Price with tax vs cost incl. tax ('+f(ci)+')');
+    if(cost>0&&r>0)return m(price/(1+r/100),cost,'Price without its '+r+'% tax ('+f(price/(1+r/100))+') vs cost — no cost incl. tax yet');
+    if(cost>0)return m(price,cost,'No cost incl. tax and no tax on this item: compared with the cost without tax',true);
+    return null;
+  }
+  if(!(cost>0))return null;
+  if(p.priceInclTax===false)return m(price,cost,'Price and cost both without tax');
+  return m(price,cost,'Is the price with tax or without? Choose under Selling Price',true);
+});
+async function saveProd(){if(!eProd.value.name){mErr.value='Name required';return;}
+  if(n(eProd.value.sellingPrice)>0&&eProd.value.priceInclTax!==true&&eProd.value.priceInclTax!==false){mErr.value='Is the selling price with tax or without? Choose under Selling Price.';return;}saving.value=true;mErr.value='';try{
   if(eProd.value._id)await api('PUT','/products/'+eProd.value._id,prodPayload());
   else{const p=await api('POST','/products',prodPayload());
     // opened from a purchase: straight onto its items (Manage) or top of the search results (New Purchase)
@@ -2775,7 +2794,7 @@ function addInvPayPart(){if(!nInv.value.extraPays)nInv.value.extraPays=[];const 
 function addPayPart(){const x=newPayPart('cheque');const left=Math.round((n(payDoc.value&&payDoc.value.balance)-n(payAmt.value))*100)/100;if(left>0.004)x.amount=left;payExtra.value.push(x);}
 function addPmPart(){if(!pmF.value.extra)pmF.value.extra=[];const x=newPayPart('cheque');const left=Math.round((pmRows.value.reduce((t,r)=>t+n(r.open),0)-n(pmF.value.amount))*100)/100;if(left>0.004&&pmRows.value.length)x.amount=left;pmF.value.extra.push(x);}
 
-return{mCostBd,costBd,cbL,CB_METHOD,openCostBd,onInvDateChange,tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
+return{prodMargin,mCostBd,costBd,cbL,CB_METHOD,openCostBd,onInvDateChange,tok,removeLeftoverHeld,invPay1,payPay1,pmPay1,addPayPart,quickProdFor,me,lf,lerr,lding,spwd,pw,pwErr,pwOk,can,login,logout,changePw,
 pg,saving,mErr,dash,prods,invs,invMore,invLoadingMore,pos,custs,supps,cats,txRates,allTxRates,taxRpt,users,invTypes,locs,
 cas,xfers,exps,exSumm,expCats,baccs,btxs,btab,btf,chqs,chqf,
 ledDays,trial,trialGrp,ledV,ledFr,ledTo,ledAccList,ledAcc,accLedRows,
