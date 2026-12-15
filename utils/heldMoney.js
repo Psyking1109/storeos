@@ -134,13 +134,37 @@ async function removeForInvoice(inv) {
 // or kept as advance from the same bill, on the same day, that came into the same till / bank.
 // A cheque is never split, so a cheque payment has no extra.
 const dayOf = d => new Date(d).toISOString().slice(0, 10);
+// Which payment an extra came with. It is saved in the same go, just after its payment, into the same account:
+//   both tagged with one moneyId (since Dec 2026) → that decides;
+//   else saved within 2 minutes after the payment row (a payment undone and taken again the same day is a
+//   different row, saved later, so money held with the undone one is not counted as the new one's);
+//   records with no save times: the same day.
+const t = d => (d ? new Date(d).getTime() : NaN);
+// pays: the bill's payment rows into that account (the nearest one saved before the extra is the one)
+function cameWith(x, xMoneyIds, row, pays = []) {
+  if (xMoneyIds.length) return !!row.moneyId && xMoneyIds.includes(row.moneyId);
+  const gap = t(x.createdAt) - t(row.createdAt);
+  if (!isNaN(gap)) return gap >= -1000 && gap <= 120000
+    && !pays.some(o => String(o._id) !== String(row._id) && t(o.createdAt) > t(row.createdAt) && t(o.createdAt) - t(x.createdAt) <= 1000);
+  return dayOf(x.date) === dayOf(row.date);
+}
+const heldMoneyIds = async ids => {
+  const by = {};
+  for (const r of await Ledger.find({ sourceType: 'held', sourceId: { $in: ids }, narration: 'held' }).select('sourceId moneyId').lean())
+    if (r.moneyId) (by[String(r.sourceId)] = by[String(r.sourceId)] || []).push(r.moneyId);
+  return by;
+};
 async function extrasOfPayment(inv, row) {
   const out = { held: [], kept: [] };
   if (!['cash', 'bank'].includes(row.accountType)) return out;
-  for (const h of await HeldMoney.find({ invoice: inv._id }))
-    if (!h.bankReceipt && dayOf(h.date) === dayOf(row.date) && (h.received || []).some(p => p.accountName === row.account)) out.held.push(h);
-  for (const rc of await CustomerReceipt.find({ overpayOf: inv._id }))
-    if (dayOf(rc.date) === dayOf(row.date) && await Ledger.exists({ sourceType: 'receipt', sourceId: rc._id, account: row.account })) out.kept.push(rc);
+  const helds = (await HeldMoney.find({ invoice: inv._id })).filter(h => !h.bankReceipt && (h.received || []).some(p => p.accountName === row.account));
+  const mids = await heldMoneyIds(helds.map(h => h._id));
+  const pays = (await Ledger.find({ sourceType: 'invoice', sourceId: inv._id, account: row.account, debit: { $gt: 0 } }).select('createdAt accountType narration debit').lean()).filter(isPayRow);
+  for (const h of helds) if (cameWith(h, mids[String(h._id)] || [], row, pays)) out.held.push(h);
+  for (const rc of await CustomerReceipt.find({ overpayOf: inv._id })) {
+    const rows = await Ledger.find({ sourceType: 'receipt', sourceId: rc._id, account: row.account }).select('moneyId').lean();
+    if (rows.length && cameWith(rc, rows.map(r => r.moneyId).filter(Boolean), row, pays)) out.kept.push(rc);
+  }
   return out;
 }
 // Undoing that payment: refuse (changing nothing) if any of the extra was paid out / used; otherwise it goes too
@@ -159,19 +183,27 @@ async function removeExtras(ex) {
 }
 
 // Held money left behind: its bill was deleted, or the payment it came with was undone (before undo took
-// the held money with it). Held money always comes in with a payment on the bill that same day.
+// the held money with it). Held money always comes in with a payment on the bill (cameWith); a payment
+// taken again afterwards, even the same day, has its own held money.
 const isPayRow = r => r.debit > 0 && ['cash', 'bank', 'cheque'].includes(r.accountType) && !/^(receipt|bankrcpt):/.test(r.narration || '');
 async function markLeftovers(list) {
   const fromBills = list.filter(h => h.invoice && !h.bankReceipt);
   if (!fromBills.length) return new Set();
   const ids = [...new Set(fromBills.map(h => String(h.invoice)))];
-  const [bills, rows] = await Promise.all([
+  const [bills, rows, mids] = await Promise.all([
     Invoice.find({ _id: { $in: ids } }).select('_id').lean(),
-    Ledger.find({ sourceType: 'invoice', sourceId: { $in: ids }, debit: { $gt: 0 } }).select('sourceId date debit accountType narration').lean()
+    Ledger.find({ sourceType: 'invoice', sourceId: { $in: ids }, debit: { $gt: 0 } }).select('sourceId date debit accountType account narration createdAt moneyId').lean(),
+    heldMoneyIds(fromBills.map(h => h._id))
   ]);
   const alive = new Set(bills.map(b => String(b._id)));
-  const paidOn = new Set(rows.filter(isPayRow).map(r => String(r.sourceId) + '|' + dayOf(r.date)));
-  return new Set(fromBills.filter(h => !alive.has(String(h.invoice)) || !paidOn.has(String(h.invoice) + '|' + dayOf(h.date))).map(h => String(h._id)));
+  const pays = rows.filter(isPayRow);
+  return new Set(fromBills.filter(h => {
+    if (!alive.has(String(h.invoice))) return true;
+    return !(h.received || []).some(p => {
+      const same = pays.filter(r => String(r.sourceId) === String(h.invoice) && r.account === p.accountName);
+      return same.some(r => cameWith(h, mids[String(h._id)] || [], r, same));
+    });
+  }).map(h => String(h._id)));
 }
 // Remove left-behind held money: the money comes back out of the till / bank, the books follow
 async function removeLeftover(id) {
